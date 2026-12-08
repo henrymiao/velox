@@ -17,6 +17,9 @@
 #include <fmt/ranges.h>
 #include <gtest/gtest.h>
 
+#include <numeric>
+#include <random>
+
 #include "velox/common/base/ConcurrentRuntimeStatWriter.h"
 #include "velox/exec/PrefixSort.h"
 #include "velox/exec/tests/utils/OperatorTestBase.h"
@@ -252,6 +255,131 @@ TEST_F(PrefixSortTest, subrange) {
     EXPECT_EQ(estimate == 0, count < config.minNumRows);
     EXPECT_GE(estimate, sortPool->peakBytes());
   }
+}
+
+TEST_F(PrefixSortTest, encodedRunsSortOnlyUnorderedRanges) {
+  constexpr size_t kSize = 4096;
+  auto data = makeRowVector(
+      {makeFlatVector<int32_t>(kSize + 2, [](auto i) { return i; })});
+  RowContainer container({INTEGER()}, pool());
+  const auto ordered = storeRows(data->size(), data, &container);
+  const std::vector<CompareFlags> flags{kAsc};
+  common::PrefixSortConfig config{16, 64, 8};
+  config.reuseOrderedRanges = true;
+  config.enabledRadixSort = true;
+  ConcurrentRuntimeStatWriter writer;
+  RuntimeStatWriterScopeGuard guard(&writer);
+
+  auto check = [&](auto permute, size_t minRadixRows, size_t maxRadixRows) {
+    auto rows = ordered;
+    auto range = std::span(rows).subspan(1, kSize);
+    permute(range);
+    writer.clear();
+    auto sortPool = rootPool_->addLeafChild("naturalRuns");
+    const auto estimate = PrefixSort::maxRequiredBytes(
+        &container, flags, config, sortPool.get(), range.size());
+    PrefixSort::sortRange(&container, flags, config, sortPool.get(), range);
+    EXPECT_EQ(rows, ordered);
+    EXPECT_LE(sortPool->peakBytes(), estimate);
+    const auto stats = writer.runtimeStats();
+    ASSERT_TRUE(stats.contains("numPrefixSortEncodedRows"));
+    EXPECT_EQ(stats.at("numPrefixSortEncodedRows").sum, kSize);
+    const auto it = stats.find("numFixedWidthRadixSortRows");
+    const auto radixRows = it == stats.end() ? 0 : it->second.sum;
+    EXPECT_GE(radixRows, minRadixRows);
+    EXPECT_LE(radixRows, maxRadixRows);
+  };
+
+  check([](auto) {}, 0, 0);
+  check([](auto r) { std::reverse(r.begin(), r.end()); }, 0, 0);
+  std::mt19937 rng(42);
+  check([&](auto r) { std::shuffle(r.begin(), r.end(), rng); }, kSize, kSize);
+  // Every sampled pair looks ascending, but an inversion between probes
+  // must still be found when extending the candidate run.
+  check([](auto r) { std::swap(r[100], r[101]); }, 0, 102);
+  // Rotating puts the largest and smallest values into the middle gap.
+  // Its rows must be merged with both of the retained runs.
+  check(
+      [&](auto r) {
+        std::rotate(r.begin(), r.begin() + kSize / 3, r.end());
+        auto middle = r.subspan(kSize / 4, kSize / 2);
+        std::shuffle(middle.begin(), middle.end(), rng);
+        std::reverse(r.begin() + 3 * kSize / 4, r.end());
+      },
+      1,
+      kSize / 2 + 2);
+}
+
+TEST_F(PrefixSortTest, naturalRunsWithTiedLeadingKey) {
+  constexpr int32_t kSize = 4096;
+  const auto firstKey = makeConstant<int32_t>(7, kSize);
+  std::vector<int32_t> secondKey(kSize);
+  std::iota(secondKey.rbegin(), secondKey.rend(), 0);
+
+  common::PrefixSortConfig config{16, 64, 8};
+  config.reuseOrderedRanges = true;
+  ConcurrentRuntimeStatWriter writer;
+  RuntimeStatWriterScopeGuard guard(&writer);
+  auto check = [&]() {
+    writer.clear();
+    testPrefixSort(
+        {kAsc, kDesc},
+        makeRowVector({firstKey, makeFlatVector(secondKey)}),
+        config);
+    const auto stats = writer.runtimeStats();
+    ASSERT_TRUE(stats.contains("numPrefixSortEncodedRows"));
+    EXPECT_EQ(stats.at("numPrefixSortEncodedRows").sum, kSize);
+  };
+
+  check();
+  std::mt19937 rng(42);
+  std::shuffle(secondKey.begin() + kSize / 4, secondKey.end() - kSize / 4, rng);
+  check();
+  std::shuffle(secondKey.begin(), secondKey.end(), rng);
+  check();
+}
+
+TEST_F(PrefixSortTest, mergeRunsWithTruncatedStringKeys) {
+  // Each half contains a sorted run of alternate ranks. The first 16 bytes
+  // are identical, the suffix picks the group, and descending id breaks ties.
+  constexpr int32_t kSize = 4096;
+  auto rank = [](int32_t i) {
+    return i < kSize / 2 ? 2 * i : 2 * (kSize - 1 - i) + 1;
+  };
+  auto strings = makeFlatVector<StringView>(kSize, [&](auto i) {
+    return rank(i) < kSize / 2 ? "0123456789abcdef-a"_sv
+                               : "0123456789abcdef-b"_sv;
+  });
+  auto ids = makeFlatVector<int64_t>(
+      kSize, [&](auto i) { return -int64_t(rank(i) % (kSize / 2)); });
+  common::PrefixSortConfig config;
+  config.reuseOrderedRanges = true;
+  testPrefixSort({kAsc, kDesc}, makeRowVector({strings, ids}), config);
+}
+
+TEST_F(PrefixSortTest, naturalRunsUseCompleteRowOrdering) {
+  constexpr int32_t kSize = 4096;
+  // Every non-null first key has the same encoded prefix.
+  auto strings = makeFlatVector<StringView>(
+      kSize,
+      [](auto i) {
+        return i % 2 ? "0123456789abcdef-aa"_sv : "0123456789abcdef-bb"_sv;
+      },
+      nullEvery(7));
+  auto ids = makeFlatVector<int32_t>(kSize, [](auto i) { return i; });
+  // Two overlapping descending ARRAY runs. The leading complex key cannot
+  // be normalized, so this case uses the row comparator.
+  std::vector<std::vector<int32_t>> elements;
+  for (auto i = 0; i < kSize; ++i) {
+    elements.push_back({kSize - 2 * (i % (kSize / 2)) - i / (kSize / 2)});
+  }
+  auto arrays = makeArrayVector<int32_t>(elements);
+  common::PrefixSortConfig config;
+  config.reuseOrderedRanges = true;
+  auto descNullsLast = kDesc;
+  descNullsLast.nullsFirst = false;
+  testPrefixSort({kAsc, descNullsLast}, makeRowVector({strings, ids}), config);
+  testPrefixSort({descNullsLast, kAsc}, makeRowVector({arrays, ids}), config);
 }
 
 TEST_F(PrefixSortTest, singleKey) {

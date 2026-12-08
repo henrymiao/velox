@@ -15,14 +15,116 @@
  */
 #include "velox/exec/PrefixSort.h"
 
+#include <bit>
 #include <cstring>
 #include <type_traits>
+
+#include <folly/ScopeGuard.h>
+
+#include "velox/external/timsort/TimSort.hpp"
 
 using namespace facebook::velox::exec::prefixsort;
 
 namespace facebook::velox::exec {
 
 namespace {
+
+/// Merges sorted runs in balanced passes. runEnds contains the exclusive end
+/// of each non-empty run and its last entry equals rows.size().
+template <typename Less>
+void mergeSortedRuns(
+    std::span<char*> rows,
+    std::span<const size_t> runEnds,
+    memory::MemoryPool* pool,
+    Less less) {
+  const memory::StlAllocator<char*> allocator(pool);
+  for (size_t width = 1; width < runEnds.size(); width *= 2) {
+    for (size_t i = 0; i + width < runEnds.size(); i += 2 * width) {
+      const size_t middle = runEnds[i + width - 1];
+      if (!less(rows[middle], rows[middle - 1])) {
+        continue;
+      }
+      const size_t begin = i == 0 ? 0 : runEnds[i - 1];
+      const size_t end = runEnds[std::min(i + 2 * width, runEnds.size()) - 1];
+      gfx::timmerge(
+          rows.data() + begin,
+          rows.data() + middle,
+          rows.data() + end,
+          less,
+          std::identity{},
+          allocator);
+    }
+  }
+}
+
+// A run of minRun rows has minRun - 1 adjacent pairs. Probing every
+// (minRun - 1)th pair therefore hits every such run in the unprocessed range.
+// Only retain rows whose order has been verified by extending from that pair.
+template <typename Compare, typename SortRange>
+void sortEncodedRuns(
+    std::span<char*> rows,
+    char* buffer,
+    size_t entrySize,
+    memory::MemoryPool* pool,
+    Compare compare,
+    SortRange sortRange) {
+  const size_t n = rows.size();
+  auto entry = [&](size_t i) { return buffer + i * entrySize; };
+  auto less = [&](size_t lhs, size_t rhs) {
+    return compare(entry(lhs), entry(rhs)) < 0;
+  };
+  const size_t logSize = std::bit_width(n) - 1;
+  const size_t minRun = 1 + (n - 1) / logSize;
+  // At most logSize long runs, one gap between runs, and two outer gaps.
+  std::array<size_t, 2 * std::numeric_limits<size_t>::digits + 1> ends;
+  std::array<bool, ends.size()> reversed{};
+  size_t runCount = 0;
+  size_t gapBegin = 0;
+  size_t next = 0;
+  while (n - next >= minRun) {
+    size_t begin = next + minRun - 2;
+    size_t end = begin + 2;
+    const bool descending = less(begin + 1, begin);
+    while (begin > gapBegin && less(begin, begin - 1) == descending) {
+      --begin;
+    }
+    while (end < n && less(end, end - 1) == descending) {
+      ++end;
+    }
+    if (end - begin < minRun) {
+      next += minRun - 1;
+      continue;
+    }
+    if (gapBegin < begin) {
+      sortRange(entry(gapBegin), begin - gapBegin);
+      ends[runCount++] = begin;
+    }
+    reversed[runCount] = descending;
+    ends[runCount++] = end;
+    gapBegin = end;
+    next = end;
+  }
+  if (gapBegin < n) {
+    sortRange(entry(gapBegin), n - gapBegin);
+    ends[runCount++] = n;
+  }
+  // Use the output span as an index into the encoded buffer. Only pointers
+  // move during reversal and merging, even for wide entries.
+  size_t begin = 0;
+  for (size_t i = 0; i < runCount; ++i) {
+    const size_t end = ends[i];
+    for (size_t j = begin; j < end; ++j) {
+      rows[j] = entry(reversed[i] ? end - 1 - (j - begin) : j);
+    }
+    begin = end;
+  }
+  if (runCount > 1) {
+    mergeSortedRuns(
+        rows, std::span(ends).first(runCount), pool, [&](char* lhs, char* rhs) {
+          return compare(lhs, rhs) < 0;
+        });
+  }
+}
 
 // For alignment, 8 is faster than 4.
 // If the alignment is changed from 8 to 4, you need to change bitswap64
@@ -430,9 +532,15 @@ uint64_t PrefixSort::maxRequiredBytes(
   if (!sortLayout.hasNormalizedKeys) {
     return 0;
   }
-
-  const PrefixSort prefixSort(rowContainer, sortLayout, pool);
-  return prefixSort.maxRequiredBytes(numRows);
+  const auto sortBytes =
+      PrefixSort(rowContainer, sortLayout, pool).maxRequiredBytes(numRows);
+  if (!config.reuseOrderedRanges) {
+    return sortBytes;
+  }
+  // The encoded buffer stays alive while timmerge buffers the smaller run.
+  const auto mergeBytes = checkedMultiply<uint64_t>(numRows / 2, sizeof(char*));
+  return checkedPlus<uint64_t>(
+      sortBytes, checkedPlus<uint64_t>(mergeBytes, pool->alignment()));
 }
 
 // static
@@ -446,10 +554,11 @@ void PrefixSort::sortRange(
   if (rows.size() < 2) {
     return;
   }
-  if (rows.size() >= config.minNumRows && config.maxNormalizedKeyBytes != 0) {
-    auto layout = generateSortLayout(rowContainer, compareFlags, config);
+  if (rows.size() >= config.minNumRows && config.maxNormalizedKeyBytes > 0) {
+    const auto layout = generateSortLayout(rowContainer, compareFlags, config);
     if (layout.hasNormalizedKeys) {
-      PrefixSort(rowContainer, layout, pool).sortInternal(rows);
+      PrefixSort(rowContainer, layout, pool)
+          .sortInternal(rows, config.reuseOrderedRanges);
       return;
     }
   }
@@ -469,7 +578,7 @@ uint64_t PrefixSort::maxRequiredBytes(size_t numRows) const {
       2 * pool_->alignment();
 }
 
-void PrefixSort::sortInternal(std::span<char*> rows) {
+void PrefixSort::sortInternal(std::span<char*> rows, bool reuseOrderedRanges) {
   const auto numRows = rows.size();
   const auto entrySize = sortLayout_.entrySize;
   memory::ContiguousAllocation prefixBufferAlloc;
@@ -487,46 +596,51 @@ void PrefixSort::sortInternal(std::span<char*> rows) {
     extractRowAndEncodePrefixKeys(rows[i], prefixBuffer + entrySize * i);
   }
 
-  // Sort rows with the normalized prefix keys.
-  {
-    const auto swapBuffer = AlignedBuffer::allocate<char>(entrySize, pool_);
-    PrefixSortRunner sortRunner(entrySize, swapBuffer->asMutable<char>());
-    auto* prefixBufferStart = prefixBuffer;
-    auto* prefixBufferEnd = prefixBuffer + numRows * entrySize;
-    if (sortLayout_.numNormalizedKeys > 0) {
-      addThreadLocalRuntimeStat(
-          PrefixSort::kNumPrefixSortKeys,
-          RuntimeCounter(
-              sortLayout_.numNormalizedKeys, RuntimeCounter::Unit::kNone));
-    }
-    if (sortLayout_.hasNonNormalizedKey ||
-        sortLayout_.nonPrefixSortStartIndex < sortLayout_.numNormalizedKeys) {
-      sortRunner.quickSort(
-          prefixBufferStart, prefixBufferEnd, [&](char* lhs, char* rhs) {
-            return comparePartNormalizedKeys(lhs, rhs);
-          });
-    } else {
-      auto compare = [&](char* lhs, char* rhs) {
-        return compareAllNormalizedKeys(lhs, rhs);
-      };
-      if (sortLayout_.radixKeyBytes > 0 &&
-          numRows >= PrefixSortRunner::minRadixRows(entrySize)) {
+  const auto swapBuffer = AlignedBuffer::allocate<char>(entrySize, pool_);
+  PrefixSortRunner runner(entrySize, swapBuffer->asMutable<char>());
+  addThreadLocalRuntimeStat(
+      kNumPrefixSortKeys, RuntimeCounter(sortLayout_.numNormalizedKeys));
+  auto sort = [&](auto compare) {
+    auto sortRange = [&](char* begin, size_t count) {
+      char* end = begin + count * entrySize;
+      if (sortLayout_.radixKeyBytes &&
+          count >= PrefixSortRunner::minRadixRows(entrySize)) {
         addThreadLocalRuntimeStat(
-            "numFixedWidthRadixSortRows", RuntimeCounter(numRows));
-        sortRunner.radixSort(
-            prefixBufferStart,
-            prefixBufferEnd,
-            sortLayout_.radixKeyBytes,
-            compare);
+            "numFixedWidthRadixSortRows", RuntimeCounter(count));
+        runner.radixSort(begin, end, sortLayout_.radixKeyBytes, compare);
       } else {
-        sortRunner.quickSort(prefixBufferStart, prefixBufferEnd, compare);
+        runner.quickSort(begin, end, compare);
+      }
+    };
+    if (reuseOrderedRanges) {
+      addThreadLocalRuntimeStat(
+          "numPrefixSortEncodedRows", RuntimeCounter(numRows));
+      // A merge allocation or key comparison can throw. Return valid row
+      // addresses to the caller before releasing the encoded buffer.
+      SCOPE_FAIL {
+        for (size_t i = 0; i < numRows; ++i) {
+          rows[i] = getRowAddrFromPrefixBuffer(prefixBuffer + i * entrySize);
+        }
+      };
+      sortEncodedRuns(rows, prefixBuffer, entrySize, pool_, compare, sortRange);
+      for (auto& row : rows) {
+        row = getRowAddrFromPrefixBuffer(row);
+      }
+    } else {
+      sortRange(prefixBuffer, numRows);
+      for (size_t i = 0; i < numRows; ++i) {
+        rows[i] = getRowAddrFromPrefixBuffer(prefixBuffer + i * entrySize);
       }
     }
-  }
-
-  // Output sorted row addresses.
-  for (auto i = 0; i < rows.size(); ++i) {
-    rows[i] = getRowAddrFromPrefixBuffer(prefixBuffer + i * entrySize);
+  };
+  if (sortLayout_.nonPrefixSortStartIndex < sortLayout_.numKeys) {
+    sort([&](char* lhs, char* rhs) {
+      return comparePartNormalizedKeys(lhs, rhs);
+    });
+  } else {
+    sort([&](char* lhs, char* rhs) {
+      return compareAllNormalizedKeys(lhs, rhs);
+    });
   }
 }
 

@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -119,7 +120,11 @@ struct run {
   run(Iterator b, diff_t l) : base(b), len(l) {}
 };
 
-template <typename RandomAccessIterator, typename Compare>
+template <
+    typename RandomAccessIterator,
+    typename Compare,
+    typename Allocator = std::allocator<
+        typename std::iterator_traits<RandomAccessIterator>::value_type>>
 class TimSort {
   typedef RandomAccessIterator iter_t;
   typedef typename std::iterator_traits<iter_t>::value_type value_t;
@@ -131,8 +136,8 @@ class TimSort {
 
   int minGallop_; // default to MIN_GALLOP
 
-  std::vector<value_t> tmp_; // temp storage for merges
-  typedef typename std::vector<value_t>::iterator tmp_iter_t;
+  std::vector<value_t, Allocator> tmp_; // temp storage for merges
+  typedef typename std::vector<value_t, Allocator>::iterator tmp_iter_t;
 
   std::vector<run<RandomAccessIterator>> pending_;
 
@@ -189,7 +194,8 @@ class TimSort {
     return n + r;
   }
 
-  TimSort() : minGallop_(MIN_GALLOP) {}
+  explicit TimSort(const Allocator& allocator = Allocator())
+      : minGallop_(MIN_GALLOP), tmp_(allocator) {}
 
   // Silence GCC -Winline warning
   ~TimSort() {}
@@ -676,8 +682,12 @@ class TimSort {
   }
 
  public:
-  static void
-  merge(iter_t const lo, iter_t const mid, iter_t const hi, Compare compare) {
+  static void merge(
+      iter_t const lo,
+      iter_t const mid,
+      iter_t const hi,
+      Compare compare,
+      const Allocator& allocator) {
     GFX_TIMSORT_ASSERT(lo <= mid);
     GFX_TIMSORT_ASSERT(mid <= hi);
 
@@ -685,7 +695,7 @@ class TimSort {
       return; // nothing to do
     }
 
-    TimSort ts;
+    TimSort ts(allocator);
     ts.mergeConsecutiveRuns(lo, mid - lo, mid, hi - mid, std::move(compare));
 
     GFX_TIMSORT_LOG(
@@ -752,19 +762,22 @@ template <
     typename RandomAccessIterator,
     typename Compare = std::less<
         typename std::iterator_traits<RandomAccessIterator>::value_type>,
-    typename Projection = detail::identity>
+    typename Projection = detail::identity,
+    typename Allocator = std::allocator<
+        typename std::iterator_traits<RandomAccessIterator>::value_type>>
 void timmerge(
     RandomAccessIterator first,
     RandomAccessIterator middle,
     RandomAccessIterator last,
     Compare compare = {},
-    Projection projection = {}) {
+    Projection projection = {},
+    const Allocator& allocator = Allocator()) {
   typedef detail::projection_compare<Compare, Projection> compare_t;
   compare_t comp(std::move(compare), std::move(projection));
   GFX_TIMSORT_AUDIT(std::is_sorted(first, middle, comp) && "Precondition");
   GFX_TIMSORT_AUDIT(std::is_sorted(middle, last, comp) && "Precondition");
-  detail::TimSort<RandomAccessIterator, compare_t>::merge(
-      first, middle, last, comp);
+  detail::TimSort<RandomAccessIterator, compare_t, Allocator>::merge(
+      first, middle, last, comp, allocator);
   GFX_TIMSORT_AUDIT(std::is_sorted(first, last, comp) && "Postcondition");
 }
 

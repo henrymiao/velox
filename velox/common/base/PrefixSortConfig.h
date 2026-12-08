@@ -47,5 +47,8 @@ struct PrefixSortConfig {
   /// Use MSD radix sort when all keys fit in a complete fixed-width encoding.
   /// This includes short VARCHAR and VARBINARY keys that are fully encoded.
   bool enabledRadixSort{false};
+
+  /// Detect and merge ordered ranges using the encoded sort keys.
+  bool reuseOrderedRanges{false};
 };
 } // namespace facebook::velox::common
