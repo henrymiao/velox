@@ -1,0 +1,39 @@
+velox/exec/ContainerRowSerde.cpp
+  s_fc4c00a39e506b::t_0a519b8ccace51 18,257-350,1143-1169
+velox/exec/ContainerRowSerde.h
+  s_fc4c00a39e506b::t_ec7610c70b0fb8 89-103
+velox/exec/PrefixSort.cpp
+  s_07049cba945f6d::t_c803c7e2d434bd 165,171-189,245,318-328,460
+velox/exec/RowContainer.h
+  s_fc4c00a39e506b::t_9dff3e337f908b 848-852
+velox/exec/benchmarks/CMakeLists.txt
+  s_07049cba945f6d::t_b435444a854b05 204-206
+velox/exec/benchmarks/NestedPrefixSortBenchmark.cpp
+  s_07049cba945f6d::t_92549425d3cf0f 1-192
+velox/exec/tests/PrefixSortTest.cpp
+  s_07049cba945f6d::t_e6c18b38bd9268 182-318,486
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "047f7871e73cafd0ca6b65b9fbea25e547d8ba8d",
+  "prompts": {},
+  "sessions": {
+    "s_07049cba945f6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2540a-a064-7952-83d1-356b5a7ae7c2",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Henry miao <henrymiao98@gmail.com>"
+    },
+    "s_fc4c00a39e506b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e235-a36b-7be3-a7ab-7786d07ca771",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Henry miao <henrymiao98@gmail.com>"
+    }
+  }
+}
