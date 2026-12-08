@@ -1,0 +1,41 @@
+velox/exec/benchmarks/CMakeLists.txt
+  s_07049cba945f6d::t_1c129d906b8d3a 204-206
+velox/exec/PrefixSort.cpp
+  s_07049cba945f6d::t_d231c0cf3a4f7d 19,55,59-71,75-76,81-82,91,94,98-107,451-455,457-458,473-486,490-492,495-498,500-502,504-506
+  s_07049cba945f6d::t_8a1a203fa39680 18,20-21,28-54,503
+  s_07049cba945f6d::t_5c98975d64eeb4 459-460,487-489,493-494
+  s_07049cba945f6d::t_28c77125ad4154 56-58,72-74,77-80,83-90,92-93,95-97
+velox/exec/tests/PrefixSortTest.cpp
+  s_07049cba945f6d::t_d231c0cf3a4f7d 20-21,238-275,279-299,302-303,306-313
+  s_07049cba945f6d::t_28c77125ad4154 276-278
+  s_07049cba945f6d::t_038085a16e328f 305,314
+  s_07049cba945f6d::t_455a2f6720da26 300-301,304
+velox/common/base/PrefixSortConfig.h
+  s_07049cba945f6d::t_d231c0cf3a4f7d 50-52
+velox/exec/benchmarks/PrefixSortRunBenchmark.cpp
+  s_07049cba945f6d::t_2431acc0bb20fe 1-137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7d3bc8782ac734c29cb82919e7413220c7ac75e8",
+  "prompts": {},
+  "sessions": {
+    "s_07049cba945f6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2540a-a064-7952-83d1-356b5a7ae7c2",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_28c77125ad4154": 102,
+    "t_455a2f6720da26": 34,
+    "t_5c98975d64eeb4": 96,
+    "t_6d346b79aa1742": 102,
+    "t_8a1a203fa39680": 97,
+    "t_d231c0cf3a4f7d": 34
+  }
+}
