@@ -1,0 +1,55 @@
+velox/exec/tests/PrefixSortTest.cpp
+  s_07049cba945f6d::t_8633ebfb9d18b0 143,145-178,189-190,193,196,198,233-234
+  s_07049cba945f6d::t_cbb2900fdf7052 23,144,179-188,191-192,194-195,197,199-200,204-206,212-225,231-232,235,487,490,535
+  s_07049cba945f6d::t_f387359bb831a5 68,72
+  s_07049cba945f6d::t_3db6727b7cc254 554-575,577-582,611-618
+  s_07049cba945f6d::t_32a5ef3fd72d62 20,47-48,619-620
+  h_f8343bb14df25d 201-203,207,209-211,226-230
+  s_07049cba945f6d::t_07a592f431b275 592
+  s_07049cba945f6d::t_57dedfc091dde1 208,576,583-591,593-610
+velox/exec/benchmarks/PrefixSortBenchmark.cpp
+  s_07049cba945f6d::t_f387359bb831a5 26-27,29-30,121,123,132,187
+  s_07049cba945f6d::t_ee38059ec7c8ab 28,122
+velox/common/base/PrefixSortConfig.h
+  s_07049cba945f6d::t_bf75e14eceb4b4 46
+  s_07049cba945f6d::t_a62f1b8024c766 48
+  s_07049cba945f6d::t_884d18a95ede95 47,49
+velox/exec/PrefixSort.cpp
+  s_07049cba945f6d::t_132140a5dd513b 168,223,227-229,247-248,444-458
+  s_07049cba945f6d::t_d071ae7fcea9bc 169,224-226
+velox/exec/PrefixSort.h
+  s_07049cba945f6d::t_3bcbab9a12b618 81-83,90,176
+  s_07049cba945f6d::t_7095d83f2e36e1 91,177
+velox/exec/prefixsort/PrefixSortAlgorithm.h
+  s_07049cba945f6d::t_49d838a87d5e8d 19-20,22,150-178,203-232,250-309
+  s_07049cba945f6d::t_d787d4bf3f8b21 18,233-249
+velox/exec/prefixsort/benchmarks/PrefixSortAlgorithmBenchmark.cpp
+  s_07049cba945f6d::t_8c19df7f0cec8c 18-21,89-159
+velox/exec/prefixsort/tests/PrefixSortAlgorithmTest.cpp
+  s_07049cba945f6d::t_b7f4c2bc205ab5 17-20,101-156,177-236
+  s_07049cba945f6d::t_635ee4ab667d53 157-176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b604f005e477eab06ffe85023a1cdb67fb8ab3fa",
+  "prompts": {},
+  "humans": {
+    "h_f8343bb14df25d": {
+      "author": "Henry miao <henrymiao98@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_07049cba945f6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2540a-a064-7952-83d1-356b5a7ae7c2",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Henry miao <henrymiao98@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8633ebfb9d18b0": 30
+  }
+}
