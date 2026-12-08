@@ -50,5 +50,9 @@ struct PrefixSortConfig {
 
   /// Detect and merge ordered ranges using the encoded sort keys.
   bool reuseOrderedRanges{false};
+
+  /// Encode complete variable-width sort keys when an ordering includes
+  /// eligible ARRAY or ROW columns.
+  bool encodeNestedKeys{false};
 };
 } // namespace facebook::velox::common

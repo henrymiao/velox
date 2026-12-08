@@ -26,19 +26,13 @@
 
 namespace facebook::velox::exec {
 
-/// The layout of prefix-sort buffer, a prefix entry includes:
-/// 1. normalized keys
-/// 2. non-normalized data ptr for semi-normalized types such as
-/// string_view`s ptr, it will be filled when support Varchar.
-/// 3. the row address ptr point to RowContainer`s rows is added at the end of
-/// prefix.
+/// A fixed-width prefix followed by a pointer to the original row. Used for
+/// sort tuples that do not select the full nested-key representation.
 struct PrefixSortLayout {
-  /// Number of bytes to store a prefix, it equals to:
-  /// normalizedKeySize_ + 8 (non-normalized-ptr) + 8(row address).
+  /// Number of bytes in the aligned prefix and row pointer combined.
   const uint64_t entrySize;
 
-  /// If a sort key supports normalization and can be added to the prefix
-  /// sort buffer, it is called a normalized key.
+  /// Number of bytes in the aligned prefix, including padding.
   const uint32_t normalizedBufferSize;
 
   const uint32_t numNormalizedKeys;
@@ -131,11 +125,12 @@ class PrefixSort {
       const std::vector<CompareFlags>& compareFlags,
       const velox::common::PrefixSortConfig& config,
       memory::MemoryPool* pool) {
-    return maxRequiredBytes(
-        rowContainer, compareFlags, config, pool, rowContainer->numRows());
+    return estimateWorkspace(
+        rowContainer, compareFlags, config, pool, std::nullopt);
   }
 
-  /// Estimates workspace for a range of numRows row pointers.
+  /// Estimates workspace for numRows pointers to container rows. A row may
+  /// occur more than once in the range.
   static uint64_t maxRequiredBytes(
       const RowContainer* rowContainer,
       const std::vector<CompareFlags>& compareFlags,
@@ -148,6 +143,14 @@ class PrefixSort {
   static constexpr std::string_view kNumPrefixSortKeys{"numPrefixSortKeys"};
 
  private:
+  // An omitted count denotes every row in the container exactly once.
+  static uint64_t estimateWorkspace(
+      const RowContainer* rowContainer,
+      const std::vector<CompareFlags>& compareFlags,
+      const velox::common::PrefixSortConfig& config,
+      memory::MemoryPool* pool,
+      std::optional<size_t> rangeSize);
+
   static PrefixSortLayout generateSortLayout(
       const RowContainer* rowContainer,
       const std::vector<CompareFlags>& compareFlags,

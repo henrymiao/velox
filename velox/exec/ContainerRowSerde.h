@@ -15,7 +15,7 @@
  */
 #pragma once
 
-#include "velox/common/memory/ByteStream.h"
+#include "velox/common/memory/HashStringAllocator.h"
 #include "velox/vector/BaseVector.h"
 #include "velox/vector/DecodedVector.h"
 
@@ -85,6 +85,23 @@ class ContainerRowSerde {
       ByteInputStream& right,
       const Type* type,
       CompareFlags flags);
+
+  /// Whether this value, including all its children, supports bytewise
+  /// ordering.
+  static bool supportsSortKey(const Type& type);
+
+  /// Consumes one non-null serialized value and returns its encoded size.
+  static size_t serializedSortKeySize(
+      HashStringAllocator::InputStream& in,
+      const Type& type);
+
+  /// Writes the complete sort key for one non-null value to a buffer of
+  /// serializedSortKeySize() bytes. Returns the first byte after the key.
+  static char* encodeSortKey(
+      HashStringAllocator::InputStream& in,
+      const Type& type,
+      CompareFlags flags,
+      char* out);
 
   static uint64_t hash(ByteInputStream& data, const Type* type);
 };

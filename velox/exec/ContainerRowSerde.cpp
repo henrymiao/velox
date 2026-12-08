@@ -15,6 +15,10 @@
  */
 
 #include "velox/exec/ContainerRowSerde.h"
+
+#include <bit>
+
+#include "velox/exec/prefixsort/PrefixSortEncoder.h"
 #include "velox/type/FloatingPointUtil.h"
 #include "velox/vector/ComplexVector.h"
 #include "velox/vector/FlatVector.h"
@@ -252,6 +256,152 @@ void deserializeOne<TypeKind::VARBINARY>(
     BaseVector& result) {
   deserializeString(in, index, result);
 }
+
+// Size and write use the same schema traversal. Each nested child begins with
+// a presence marker. ARRAY ends sort before either marker in ascending order,
+// after both in descending order. ROW field boundaries come from the schema.
+template <bool sizeOnly>
+class SortKeyWriter {
+ public:
+  using Input = HashStringAllocator::InputStream;
+  using Position = std::conditional_t<sizeOnly, size_t, char*>;
+
+  SortKeyWriter(Position out, CompareFlags flags)
+      : out_(out), encoder_(flags.ascending, flags.nullsFirst) {}
+
+  Position write(Input& in, const Type& type) {
+    dispatchValues(in, type, [](auto&& emit) { emit(); });
+    return out_;
+  }
+
+ private:
+  void putByte(uint8_t byte) {
+    if constexpr (!sizeOnly) {
+      *out_ = static_cast<char>(byte);
+    }
+    ++out_;
+  }
+
+  template <typename F>
+  void forEachPresent(Input& in, int32_t count, F&& emit) {
+    // Independent cursors read nulls and data without materializing the bitmap.
+    Input bitmap(in);
+    in.skip(bits::nwords(count) * sizeof(uint64_t));
+    for (int32_t begin = 0; begin < count;) {
+      const auto nulls = bitmap.read<uint64_t>();
+      const auto end = begin + std::min<int32_t>(64, count - begin);
+      for (int32_t i = begin; i < end; ++i) {
+        const bool isNull = (nulls >> (i & 63)) & 1;
+        putByte(isNull == encoder_.isNullsFirst() ? 1 : 2);
+        if (!isNull) {
+          emit(i);
+        }
+      }
+      begin = end;
+    }
+  }
+
+  void writeArray(Input& in, const Type& type) {
+    const auto count = in.read<int32_t>();
+    const auto& child = *type.childAt(0);
+    if constexpr (sizeOnly) {
+      const auto width =
+          prefixsort::PrefixSortEncoder::encodedSize(child.kind(), 0, false)
+              .value_or(0);
+      if (width > 0) {
+        // For fixed-width elements only the null bitmap affects the size.
+        // Skip up to 64 values at a time, including across allocation blocks.
+        Input bitmap(in);
+        in.skip(bits::nwords(count) * sizeof(uint64_t));
+        out_ += static_cast<size_t>(count) + 1;
+        for (auto left = count; left > 0;) {
+          const auto n = std::min<int32_t>(64, left);
+          const auto nulls = bitmap.read<uint64_t>() & bits::lowMask(n);
+          const auto bytes = (n - std::popcount(nulls)) * width;
+          in.skip(bytes);
+          out_ += bytes;
+          left -= n;
+        }
+        return;
+      }
+    }
+    // Resolve the child kind once per array.
+    dispatchValues(in, child, [&](auto&& emit) {
+      forEachPresent(in, count, [&](int32_t) { emit(); });
+    });
+    putByte(encoder_.isAscending() ? 0 : 3);
+  }
+
+  void writeString(Input& in) {
+    const uint8_t mask = encoder_.isAscending() ? 0 : 0xff;
+    for (auto remaining = in.read<int32_t>(); remaining > 0;) {
+      const auto bytes = in.nextView(remaining);
+      VELOX_CHECK(!bytes.empty());
+      if constexpr (sizeOnly) {
+        out_ += bytes.size() + std::count(bytes.begin(), bytes.end(), 0);
+      } else {
+        // Escape embedded zeros as 00 ff and terminate with 00 00.
+        for (uint8_t byte : bytes) {
+          putByte(byte ^ mask);
+          if (byte == 0) {
+            putByte(0xff ^ mask);
+          }
+        }
+      }
+      remaining -= bytes.size();
+    }
+    putByte(mask);
+    putByte(mask);
+  }
+
+  template <typename T>
+  void writeScalar(Input& in) {
+    if constexpr (sizeOnly) {
+      in.skip(sizeof(T));
+    } else {
+      alignas(T) char bytes[sizeof(T)];
+      encoder_.encodeNoNulls(in.read<T>(), bytes, sizeof(T));
+      std::memcpy(out_, bytes, sizeof(T));
+    }
+    out_ += sizeof(T);
+  }
+
+  template <typename F>
+  void dispatchValues(Input& in, const Type& type, F&& values) {
+    switch (type.kind()) {
+      case TypeKind::ARRAY:
+        return values([&] { writeArray(in, type); });
+      case TypeKind::ROW:
+        return values([&] {
+          forEachPresent(
+              in, type.size(), [&](int32_t i) { write(in, *type.childAt(i)); });
+        });
+      case TypeKind::VARCHAR:
+      case TypeKind::VARBINARY:
+        return values([&] { writeString(in); });
+#define SORT_KEY_SCALAR(kind)                                           \
+  case TypeKind::kind:                                                  \
+    return values([&] {                                                 \
+      writeScalar<typename TypeTraits<TypeKind::kind>::NativeType>(in); \
+    });
+        SORT_KEY_SCALAR(BOOLEAN)
+        SORT_KEY_SCALAR(TINYINT)
+        SORT_KEY_SCALAR(SMALLINT)
+        SORT_KEY_SCALAR(INTEGER)
+        SORT_KEY_SCALAR(BIGINT)
+        SORT_KEY_SCALAR(HUGEINT)
+        SORT_KEY_SCALAR(REAL)
+        SORT_KEY_SCALAR(DOUBLE)
+        SORT_KEY_SCALAR(TIMESTAMP)
+#undef SORT_KEY_SCALAR
+      default:
+        VELOX_UNREACHABLE();
+    }
+  }
+
+  Position out_;
+  const prefixsort::PrefixSortEncoder encoder_;
+};
 
 class NullsReader {
  public:
@@ -1045,6 +1195,36 @@ uint64_t hashSwitch(ByteInputStream& in, const Type* type) {
 } // namespace
 
 // static
+bool ContainerRowSerde::supportsSortKey(const Type& type) {
+  if (type.providesCustomComparison()) {
+    return false;
+  }
+  if (type.isArray() || type.isRow()) {
+    for (size_t i = 0; i < type.size(); ++i) {
+      if (!supportsSortKey(*type.childAt(i))) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return prefixsort::PrefixSortEncoder::encodedSize(type.kind(), 0, false)
+      .has_value();
+}
+
+size_t ContainerRowSerde::serializedSortKeySize(
+    HashStringAllocator::InputStream& in,
+    const Type& type) {
+  return SortKeyWriter<true>(0, {}).write(in, type);
+}
+
+char* ContainerRowSerde::encodeSortKey(
+    HashStringAllocator::InputStream& in,
+    const Type& type,
+    CompareFlags flags,
+    char* out) {
+  return SortKeyWriter<false>(out, flags).write(in, type);
+}
+
 void ContainerRowSerde::serialize(
     const BaseVector& source,
     vector_size_t index,

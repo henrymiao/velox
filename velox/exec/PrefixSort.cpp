@@ -21,6 +21,7 @@
 
 #include <folly/ScopeGuard.h>
 
+#include "velox/exec/prefixsort/FullSortKey.h"
 #include "velox/external/timsort/TimSort.hpp"
 
 using namespace facebook::velox::exec::prefixsort;
@@ -124,6 +125,81 @@ void sortEncodedRuns(
           return compare(lhs, rhs) < 0;
         });
   }
+}
+
+template <typename Compare, typename RowAt>
+void sortEncodedBuffer(
+    std::span<char*> rows,
+    char* buffer,
+    size_t entrySize,
+    char* swap,
+    uint32_t radixKeyBytes,
+    memory::MemoryPool* pool,
+    bool reuseOrderedRanges,
+    Compare compare,
+    RowAt rowAt) {
+  PrefixSortRunner runner(entrySize, swap);
+  auto sortRange = [&](char* begin, size_t count) {
+    char* end = begin + count * entrySize;
+    if (radixKeyBytes && count >= PrefixSortRunner::minRadixRows(entrySize)) {
+      addThreadLocalRuntimeStat(
+          "numFixedWidthRadixSortRows", RuntimeCounter(count));
+      runner.radixSort(begin, end, radixKeyBytes, compare);
+    } else {
+      runner.quickSort(begin, end, compare);
+    }
+  };
+  if (reuseOrderedRanges) {
+    addThreadLocalRuntimeStat(
+        "numPrefixSortEncodedRows", RuntimeCounter(rows.size()));
+    // The output span temporarily contains pointers into buffer. Restore row
+    // addresses before releasing the encoded keys if a merge allocation fails.
+    SCOPE_FAIL {
+      for (size_t i = 0; i < rows.size(); ++i) {
+        rows[i] = rowAt(buffer + i * entrySize);
+      }
+    };
+    sortEncodedRuns(rows, buffer, entrySize, pool, compare, sortRange);
+    for (auto& row : rows) {
+      row = rowAt(row);
+    }
+  } else {
+    sortRange(buffer, rows.size());
+    for (size_t i = 0; i < rows.size(); ++i) {
+      rows[i] = rowAt(buffer + i * entrySize);
+    }
+  }
+}
+
+// When a tuple contains a nested key, encode through the last ordering
+// column so equal nested values can be resolved without revisiting the row.
+bool useFullSortKeys(
+    const RowContainer& container,
+    const std::vector<CompareFlags>& flags) {
+  const auto& types = container.keyTypes();
+  VELOX_CHECK_EQ(types.size(), flags.size());
+  if (std::none_of(types.begin(), types.end(), [](const TypePtr& type) {
+        return type->isArray() || type->isRow();
+      })) {
+    return false;
+  }
+  for (size_t i = 0; i < types.size(); ++i) {
+    if (flags[i].equalsOnly || !flags[i].nullAsValue() ||
+        !ContainerRowSerde::supportsSortKey(*types[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+uint64_t
+mergeWorkspace(size_t rows, bool reuseOrderedRanges, memory::MemoryPool* pool) {
+  if (!reuseOrderedRanges) {
+    return 0;
+  }
+  // Timmerge buffers at most the smaller half of a pair of runs.
+  return checkedPlus<uint64_t>(
+      checkedMultiply<uint64_t>(rows / 2, sizeof(char*)), pool->alignment());
 }
 
 // For alignment, 8 is faster than 4.
@@ -522,25 +598,35 @@ uint64_t PrefixSort::maxRequiredBytes(
     const velox::common::PrefixSortConfig& config,
     memory::MemoryPool* pool,
     size_t numRows) {
+  return estimateWorkspace(rowContainer, compareFlags, config, pool, numRows);
+}
+
+uint64_t PrefixSort::estimateWorkspace(
+    const RowContainer* rowContainer,
+    const std::vector<CompareFlags>& compareFlags,
+    const velox::common::PrefixSortConfig& config,
+    memory::MemoryPool* pool,
+    std::optional<size_t> rangeSize) {
   VELOX_CHECK_EQ(compareFlags.size(), rowContainer->keyTypes().size());
+  const size_t numRows = rangeSize.value_or(rowContainer->numRows());
   if (numRows < 2 || numRows < config.minNumRows ||
       config.maxNormalizedKeyBytes == 0) {
     return 0;
+  }
+  const auto mergeBytes =
+      mergeWorkspace(numRows, config.reuseOrderedRanges, pool);
+  if (config.encodeNestedKeys && useFullSortKeys(*rowContainer, compareFlags)) {
+    return FullSortKeys::maxRequiredBytes(
+        rowContainer, pool, rangeSize, mergeBytes);
   }
   const auto sortLayout =
       generateSortLayout(rowContainer, compareFlags, config);
   if (!sortLayout.hasNormalizedKeys) {
     return 0;
   }
-  const auto sortBytes =
-      PrefixSort(rowContainer, sortLayout, pool).maxRequiredBytes(numRows);
-  if (!config.reuseOrderedRanges) {
-    return sortBytes;
-  }
-  // The encoded buffer stays alive while timmerge buffers the smaller run.
-  const auto mergeBytes = checkedMultiply<uint64_t>(numRows / 2, sizeof(char*));
   return checkedPlus<uint64_t>(
-      sortBytes, checkedPlus<uint64_t>(mergeBytes, pool->alignment()));
+      PrefixSort(rowContainer, sortLayout, pool).maxRequiredBytes(numRows),
+      mergeBytes);
 }
 
 // static
@@ -555,11 +641,38 @@ void PrefixSort::sortRange(
     return;
   }
   if (rows.size() >= config.minNumRows && config.maxNormalizedKeyBytes > 0) {
-    const auto layout = generateSortLayout(rowContainer, compareFlags, config);
-    if (layout.hasNormalizedKeys) {
-      PrefixSort(rowContainer, layout, pool)
-          .sortInternal(rows, config.reuseOrderedRanges);
-      return;
+    if (config.encodeNestedKeys &&
+        useFullSortKeys(*rowContainer, compareFlags)) {
+      FullSortKeys keys(
+          rowContainer,
+          compareFlags,
+          pool,
+          rows,
+          mergeWorkspace(rows.size(), config.reuseOrderedRanges, pool));
+      if (keys.available()) {
+        alignas(uint64_t) char swap[FullSortKeys::kEntrySize];
+        addThreadLocalRuntimeStat(
+            kNumPrefixSortKeys, RuntimeCounter(compareFlags.size()));
+        sortEncodedBuffer(
+            rows,
+            keys.data(),
+            FullSortKeys::kEntrySize,
+            swap,
+            0,
+            pool,
+            config.reuseOrderedRanges,
+            FullSortKeys::compare,
+            FullSortKeys::row);
+        return;
+      }
+    } else {
+      const auto layout =
+          generateSortLayout(rowContainer, compareFlags, config);
+      if (layout.hasNormalizedKeys) {
+        PrefixSort(rowContainer, layout, pool)
+            .sortInternal(rows, config.reuseOrderedRanges);
+        return;
+      }
     }
   }
   std::sort(rows.begin(), rows.end(), [&](char* lhs, char* rhs) {
@@ -597,41 +710,19 @@ void PrefixSort::sortInternal(std::span<char*> rows, bool reuseOrderedRanges) {
   }
 
   const auto swapBuffer = AlignedBuffer::allocate<char>(entrySize, pool_);
-  PrefixSortRunner runner(entrySize, swapBuffer->asMutable<char>());
   addThreadLocalRuntimeStat(
       kNumPrefixSortKeys, RuntimeCounter(sortLayout_.numNormalizedKeys));
   auto sort = [&](auto compare) {
-    auto sortRange = [&](char* begin, size_t count) {
-      char* end = begin + count * entrySize;
-      if (sortLayout_.radixKeyBytes &&
-          count >= PrefixSortRunner::minRadixRows(entrySize)) {
-        addThreadLocalRuntimeStat(
-            "numFixedWidthRadixSortRows", RuntimeCounter(count));
-        runner.radixSort(begin, end, sortLayout_.radixKeyBytes, compare);
-      } else {
-        runner.quickSort(begin, end, compare);
-      }
-    };
-    if (reuseOrderedRanges) {
-      addThreadLocalRuntimeStat(
-          "numPrefixSortEncodedRows", RuntimeCounter(numRows));
-      // A merge allocation or key comparison can throw. Return valid row
-      // addresses to the caller before releasing the encoded buffer.
-      SCOPE_FAIL {
-        for (size_t i = 0; i < numRows; ++i) {
-          rows[i] = getRowAddrFromPrefixBuffer(prefixBuffer + i * entrySize);
-        }
-      };
-      sortEncodedRuns(rows, prefixBuffer, entrySize, pool_, compare, sortRange);
-      for (auto& row : rows) {
-        row = getRowAddrFromPrefixBuffer(row);
-      }
-    } else {
-      sortRange(prefixBuffer, numRows);
-      for (size_t i = 0; i < numRows; ++i) {
-        rows[i] = getRowAddrFromPrefixBuffer(prefixBuffer + i * entrySize);
-      }
-    }
+    sortEncodedBuffer(
+        rows,
+        prefixBuffer,
+        entrySize,
+        swapBuffer->asMutable<char>(),
+        sortLayout_.radixKeyBytes,
+        pool_,
+        reuseOrderedRanges,
+        compare,
+        [&](char* entry) { return getRowAddrFromPrefixBuffer(entry); });
   };
   if (sortLayout_.nonPrefixSortStartIndex < sortLayout_.numKeys) {
     sort([&](char* lhs, char* rhs) {

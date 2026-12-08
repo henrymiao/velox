@@ -74,6 +74,7 @@ class PrefixSortTest : public exec::test::OperatorTestBase {
     // Use PrefixSort to sort rows.
     PrefixSort::sort(&rowContainer, compareFlags, config, sortPool.get(), rows);
     ASSERT_GE(maxBytes, sortPool->peakBytes() - beforeBytes);
+    ASSERT_EQ(sortPool->usedBytes(), 0);
 
     // Extract data from the RowContainer in order.
     const RowVectorPtr actual =
@@ -177,6 +178,273 @@ TEST_F(PrefixSortTest, oneByteKeys) {
   });
   testPrefixSort({kDesc, kAsc}, data);
   testPrefixSort({kAsc, kDesc}, data);
+}
+
+TEST_F(PrefixSortTest, completeNestedSortKeyMatchesComparison) {
+  using Elements = std::vector<std::optional<int64_t>>;
+  Elements common(1026, 3);
+  auto later = common;
+  later.back() = 9;
+  auto nullable = common;
+  nullable[64] = std::nullopt;
+  nullable[129] = std::nullopt;
+  const auto arrays =
+      makeNullableArrayVector<int64_t>(std::vector<std::optional<Elements>>{
+          {}, Elements{}, common, later, nullable, common, common});
+  const auto strings = makeNullableFlatVector<std::string_view>(
+      {"",
+       "",
+       "a",
+       "a",
+       "a",
+       std::string_view("a\0", 2),
+       std::string_view("a\0\xff", 3)});
+  auto wide = std::vector<VectorPtr>(
+      64, makeFlatVector<int32_t>(7, [](auto) { return 1; }));
+  wide.push_back(strings);
+  VectorFuzzer fuzzer({.vectorSize = 40, .nullRatio = 0.15}, pool());
+  for (const VectorPtr& key : std::vector<VectorPtr>{
+           arrays,
+           makeRowVector({arrays, strings}),
+           makeRowVector({strings, arrays}),
+           makeRowVector(wide),
+           fuzzer.fuzz(ARRAY(ROW({VARCHAR(), SMALLINT(), ARRAY(REAL())}))),
+           fuzzer.fuzz(ROW({HUGEINT(), TIMESTAMP(), ARRAY(DOUBLE())}))}) {
+    RowContainer container({key->type()}, pool());
+    const auto rows = storeRows(key->size(), makeRowVector({key}), &container);
+    for (auto flags : {kAsc, kDesc}) {
+      for (bool nullsFirst : {false, true}) {
+        flags.nullsFirst = nullsFirst;
+        std::vector<std::string> full(key->size());
+        for (vector_size_t i = 0; i < key->size(); ++i) {
+          if (key->isNullAt(i)) {
+            continue;
+          }
+          auto input = RowContainer::prepareRead(
+              rows[i], container.columnAt(0).offset());
+          auto copy = input;
+          const auto size =
+              ContainerRowSerde::serializedSortKeySize(copy, *key->type());
+          full[i].resize(size);
+          EXPECT_EQ(
+              ContainerRowSerde::encodeSortKey(
+                  input, *key->type(), flags, full[i].data()),
+              full[i].data() + size);
+        }
+        for (vector_size_t i = 0; i < key->size(); ++i) {
+          for (vector_size_t j = 0; j < key->size(); ++j) {
+            if (key->isNullAt(i) || key->isNullAt(j)) {
+              continue;
+            }
+            const auto raw = container.compare(rows[i], rows[j], 0, flags);
+            EXPECT_EQ(full[i] < full[j], raw < 0);
+            EXPECT_EQ(full[i] == full[j], raw == 0);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_F(PrefixSortTest, nestedKeyOrdering) {
+  using Array = std::vector<std::optional<int64_t>>;
+  Array large(1024, 7);
+  auto larger = large;
+  larger.back() = 8;
+  auto arrays =
+      makeNullableArrayVector<int64_t>(std::vector<std::optional<Array>>{
+          large,
+          larger,
+          Array{},
+          std::nullopt,
+          Array{std::nullopt},
+          Array{-1},
+          Array{-1, std::nullopt},
+          large});
+  auto strings = makeNullableFlatVector<std::string_view>(
+      {"a",
+       std::string_view("a\0", 2),
+       "",
+       std::nullopt,
+       "a",
+       std::string_view("a\0\xff", 3),
+       std::string_view("\xff", 1),
+       "a"});
+  auto ids = makeFlatVector<int32_t>({7, 6, 5, 4, 3, 2, 1, 0});
+  for (const VectorPtr& key : std::vector<VectorPtr>{
+           arrays,
+           makeRowVector({strings, arrays}),
+           makeRowVector({arrays, strings})}) {
+    auto data = makeRowVector({key, strings, ids});
+    for (auto flags : {kAsc, kDesc}) {
+      for (bool nullsFirst : {false, true}) {
+        flags.nullsFirst = nullsFirst;
+        for (bool reuse : {false, true}) {
+          common::PrefixSortConfig config{128, 0, 16};
+          config.reuseOrderedRanges = reuse;
+          config.encodeNestedKeys = true;
+          testPrefixSort({flags, kAsc, kDesc}, data, config);
+        }
+      }
+    }
+  }
+}
+
+TEST_F(PrefixSortTest, completeCompositeSortKey) {
+  const auto nested = makeArrayVector<int32_t>({{1}, {1}, {1}, {2}, {0}, {1}});
+  std::string common(8192, 'a');
+  common[4095] = '\0';
+  const auto bytes = makeFlatVector<std::string>(
+      {common, common + 'b', common + char(0), "", common, common},
+      VARBINARY());
+  const auto ids = makeFlatVector<int64_t>({7, 4, 6, 1, 8, 3});
+  ConcurrentRuntimeStatWriter writer;
+  RuntimeStatWriterScopeGuard guard(&writer);
+  common::PrefixSortConfig disabledConfig{128, 0, 16};
+  testPrefixSort(
+      {kAsc, kDesc, kAsc}, makeRowVector({nested, bytes, ids}), disabledConfig);
+  EXPECT_FALSE(writer.runtimeStats().contains("numPrefixSortKeys"));
+
+  common::PrefixSortConfig enabledConfig{128, 0, 16};
+  enabledConfig.encodeNestedKeys = true;
+  for (auto columns :
+       {makeRowVector({nested, bytes, ids}),
+        makeRowVector({bytes, nested, ids})}) {
+    writer.clear();
+    testPrefixSort({kAsc, kDesc, kAsc}, columns, enabledConfig);
+    const auto stats = writer.runtimeStats();
+    ASSERT_TRUE(stats.contains("numPrefixSortKeys"));
+    EXPECT_EQ(stats.at("numPrefixSortKeys").sum, 3);
+  }
+  EXPECT_FALSE(
+      ContainerRowSerde::supportsSortKey(*ARRAY(MAP(BIGINT(), BIGINT()))));
+  EXPECT_FALSE(
+      ContainerRowSerde::supportsSortKey(*ROW({TIMESTAMP_WITH_TIME_ZONE()})));
+}
+
+TEST_F(PrefixSortTest, nestedKeyRepeatedPointerWorkspace) {
+  std::vector<std::vector<int64_t>> values(32, {0});
+  values.back().resize(1024, 1);
+  auto key = makeArrayVector<int64_t>(values);
+  RowContainer container({key->type()}, pool());
+  auto original = storeRows(values.size(), makeRowVector({key}), &container);
+  common::PrefixSortConfig config{128, 0, 16};
+  config.encodeNestedKeys = true;
+  for (size_t count : {8, 32, 64}) {
+    auto work = rootPool_->addLeafChild(fmt::format("repeated-{}", count));
+    std::vector<char*> rows(count, original.back());
+    rows.back() = original.front();
+    const auto bound = PrefixSort::maxRequiredBytes(
+        &container, {kAsc}, config, work.get(), count);
+    PrefixSort::sortRange(&container, {kAsc}, config, work.get(), rows);
+    EXPECT_EQ(rows.front(), original.front());
+    EXPECT_GE(bound, work->peakBytes());
+    EXPECT_EQ(work->usedBytes(), 0);
+  }
+}
+
+TEST_F(PrefixSortTest, nestedKeyExceedsMemoryCapacity) {
+  constexpr int32_t numRows = 256;
+  std::vector<std::vector<int64_t>> values(
+      numRows, std::vector<int64_t>(1024, 0));
+  for (int32_t i = 0; i < numRows; ++i) {
+    values[i][0] = numRows - i;
+  }
+  auto key = makeArrayVector<int64_t>(values);
+  auto data = makeRowVector({key});
+  RowContainer container({key->type()}, pool());
+  auto rows = storeRows(numRows, data, &container);
+  auto expected = rows;
+  std::reverse(expected.begin(), expected.end());
+  auto limitedRoot = memory::memoryManager()->addRootPool("", 1 << 20);
+  auto work = limitedRoot->addLeafChild("nested-sort");
+  common::PrefixSortConfig config{128, 0, 16};
+  config.encodeNestedKeys = true;
+  ConcurrentRuntimeStatWriter writer;
+  RuntimeStatWriterScopeGuard guard(&writer);
+  PrefixSort::sortRange(&container, {kAsc}, config, work.get(), rows);
+  EXPECT_EQ(rows, expected);
+  EXPECT_EQ(work->usedBytes(), 0);
+  EXPECT_FALSE(writer.runtimeStats().contains("numPrefixSortKeys"));
+
+  auto sharedRoot = memory::memoryManager()->addRootPool("", 2 << 20);
+  auto siblingPool = sharedRoot->addLeafChild("sibling-holder");
+  // The 400 KiB request uses a 512 KiB buffer and reserves 1 MiB at the root.
+  auto held = AlignedBuffer::allocate<char>(400 << 10, siblingPool.get());
+  auto sharedWork = sharedRoot->addLeafChild("shared-nested-sort");
+  // The 160 suffixes use 9,201 bytes each (1.40 MiB total). The sort needs
+  // a 2 MiB reservation, and the root has only 1 MiB left to reserve.
+  constexpr int32_t kSharedRows = 160;
+  std::vector<char*> sharedRows(rows.begin(), rows.begin() + kSharedRows);
+  std::reverse(sharedRows.begin(), sharedRows.end());
+  std::vector<char*> sharedExpected(rows.begin(), rows.begin() + kSharedRows);
+  writer.clear();
+  PrefixSort::sortRange(
+      &container, {kAsc}, config, sharedWork.get(), sharedRows);
+  EXPECT_EQ(sharedRows, sharedExpected);
+  EXPECT_EQ(sharedWork->usedBytes(), 0);
+  EXPECT_FALSE(writer.runtimeStats().contains("numPrefixSortKeys"));
+}
+
+TEST_F(PrefixSortTest, nestedKeySpecialFloatsAndEmptyRow) {
+  constexpr double kInf = std::numeric_limits<double>::infinity();
+  constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+  const auto doubleArrays = makeNullableArrayVector<double>(
+      std::vector<std::optional<std::vector<std::optional<double>>>>{
+          std::vector<std::optional<double>>{-kInf},
+          std::vector<std::optional<double>>{-1.0},
+          std::vector<std::optional<double>>{-0.0},
+          std::vector<std::optional<double>>{0.0},
+          std::vector<std::optional<double>>{1.0},
+          std::vector<std::optional<double>>{kInf},
+          std::vector<std::optional<double>>{kNan},
+          std::vector<std::optional<double>>{std::nullopt},
+          std::nullopt});
+  const auto ids = makeFlatVector<int32_t>({2, 8, 1, 7, 0, 6, 3, 5, 4});
+  const auto emptyRow = std::make_shared<RowVector>(
+      pool(), ROW({}), nullptr, 9, std::vector<VectorPtr>{});
+  emptyRow->setNull(1, true);
+  emptyRow->setNull(6, true);
+
+  ConcurrentRuntimeStatWriter writer;
+  RuntimeStatWriterScopeGuard guard(&writer);
+  common::PrefixSortConfig config{128, 0, 16};
+  config.encodeNestedKeys = true;
+  for (const VectorPtr& key : std::vector<VectorPtr>{doubleArrays, emptyRow}) {
+    const auto data = makeRowVector({key, ids});
+    for (auto flags : {kAsc, kDesc}) {
+      for (bool nullsFirst : {false, true}) {
+        flags.nullsFirst = nullsFirst;
+        writer.clear();
+        testPrefixSort({flags, kDesc}, data, config);
+        const auto stats = writer.runtimeStats();
+        ASSERT_TRUE(stats.contains("numPrefixSortKeys"));
+        EXPECT_EQ(stats.at("numPrefixSortKeys").sum, 2);
+      }
+    }
+  }
+}
+
+TEST_F(PrefixSortTest, nestedKeyFuzz) {
+  VectorFuzzer fuzzer({.vectorSize = 256, .nullRatio = 0.2}, pool());
+  for (const auto& type : std::vector<TypePtr>{
+           ARRAY(ROW({VARCHAR(), INTEGER()})),
+           ROW({ARRAY(ARRAY(SMALLINT())), DOUBLE()}),
+           ARRAY(REAL()),
+           ROW({HUGEINT(), TIMESTAMP()})}) {
+    SCOPED_TRACE(type->toString());
+    auto data = fuzzer.fuzzRow(ROW({type, INTEGER()}));
+    for (auto flags : {kAsc, kDesc}) {
+      for (bool nullsFirst : {false, true}) {
+        flags.nullsFirst = nullsFirst;
+        common::PrefixSortConfig config{16, 0, 16};
+        config.encodeNestedKeys = true;
+        testPrefixSort({flags, kDesc}, data, config);
+        config.reuseOrderedRanges = true;
+        testPrefixSort({flags, kDesc}, data, config);
+      }
+    }
+  }
 }
 
 TEST_F(PrefixSortTest, complexKeyFallback) {
@@ -367,8 +635,7 @@ TEST_F(PrefixSortTest, naturalRunsUseCompleteRowOrdering) {
       },
       nullEvery(7));
   auto ids = makeFlatVector<int32_t>(kSize, [](auto i) { return i; });
-  // Two overlapping descending ARRAY runs. The leading complex key cannot
-  // be normalized, so this case uses the row comparator.
+  // Two overlapping descending ARRAY runs with interleaved element values.
   std::vector<std::vector<int32_t>> elements;
   for (auto i = 0; i < kSize; ++i) {
     elements.push_back({kSize - 2 * (i % (kSize / 2)) - i / (kSize / 2)});

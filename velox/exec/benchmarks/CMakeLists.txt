@@ -201,6 +201,9 @@ target_link_libraries(
   Folly::follybenchmark
 )
 
+add_executable(velox_nested_prefixsort_benchmark NestedPrefixSortBenchmark.cpp)
+target_link_libraries(velox_nested_prefixsort_benchmark velox_exec)
+
 add_executable(velox_prefixsort_run_benchmark PrefixSortRunBenchmark.cpp)
 target_link_libraries(velox_prefixsort_run_benchmark velox_exec)
 

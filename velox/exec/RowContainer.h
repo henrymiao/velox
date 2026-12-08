@@ -845,6 +845,11 @@ class RowContainer {
     normalizedKeySize_ = 0;
   }
 
+  /// Opens the serialization of a non-null complex column at offset.
+  static HashStringAllocator::InputStream prepareRead(
+      const char* row,
+      int32_t offset);
+
   // Memory and column statistics.
 
   /// Returns the bytes 'row' takes: the fixed-width part, plus the
@@ -1169,10 +1174,6 @@ class RowContainer {
       int32_t offset,
       int32_t resultOffset,
       FlatVector<T>* result);
-
-  static HashStringAllocator::InputStream prepareRead(
-      const char* row,
-      int32_t offset);
 
   // Writes to 'result' the hashes of the values of the column at
   // 'columnIndex' in 'rows'. If 'mix' is true, mixes each hash into the value
