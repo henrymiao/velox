@@ -1,0 +1,23 @@
+velox/exec/tests/PrefixSortTest.cpp
+  s_07049cba945f6d::t_8633ebfb9d18b0 157,159-192,203-204,207,210,212,238-239
+  s_07049cba945f6d::t_cbb2900fdf7052 22,158,193-202,205-206,208-209,211,213-237,240,492,495,540
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4bf047a2f94ec4d8a4c3b8e91c3db490b5243e2c",
+  "prompts": {},
+  "sessions": {
+    "s_07049cba945f6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2540a-a064-7952-83d1-356b5a7ae7c2",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Henry miao <henrymiao98@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8633ebfb9d18b0": 30
+  }
+}
