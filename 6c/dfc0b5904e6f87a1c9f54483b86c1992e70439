@@ -1,0 +1,38 @@
+velox/common/base/PrefixSortConfig.h
+  s_07049cba945f6d::t_d231c0cf3a4f7d 50-52
+velox/exec/PrefixSort.cpp
+  s_07049cba945f6d::t_8a1a203fa39680 18,20-21,28-54,494
+  s_07049cba945f6d::t_d231c0cf3a4f7d 19,55-98,442-446,448-449,464-477,481-483,486-489,491-493,495-497
+  s_07049cba945f6d::t_5c98975d64eeb4 450-451,478-480,484-485
+velox/exec/tests/PrefixSortTest.cpp
+  s_07049cba945f6d::t_455a2f6720da26 297-298,301
+  s_07049cba945f6d::t_d231c0cf3a4f7d 20-21,238-296,299-300,303-310
+  s_07049cba945f6d::t_038085a16e328f 302,311
+velox/exec/benchmarks/CMakeLists.txt
+  s_07049cba945f6d::t_1c129d906b8d3a 204-206
+velox/exec/benchmarks/PrefixSortRunBenchmark.cpp
+  s_07049cba945f6d::t_2431acc0bb20fe 1-137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6cdfc0b5904e6f87a1c9f54483b86c1992e70439",
+  "prompts": {},
+  "sessions": {
+    "s_07049cba945f6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2540a-a064-7952-83d1-356b5a7ae7c2",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Henry miao <henrymiao98@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_455a2f6720da26": 34,
+    "t_5c98975d64eeb4": 96,
+    "t_8a1a203fa39680": 97,
+    "t_d231c0cf3a4f7d": 34,
+    "t_fc8e3538997bd6": 34
+  }
+}
