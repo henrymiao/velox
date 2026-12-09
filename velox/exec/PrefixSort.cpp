@@ -136,6 +136,7 @@ void sortEncodedBuffer(
     uint32_t radixKeyBytes,
     memory::MemoryPool* pool,
     bool reuseOrderedRanges,
+    bool usePdqSort,
     Compare compare,
     RowAt rowAt) {
   PrefixSortRunner runner(entrySize, swap);
@@ -145,6 +146,8 @@ void sortEncodedBuffer(
       addThreadLocalRuntimeStat(
           "numFixedWidthRadixSortRows", RuntimeCounter(count));
       runner.radixSort(begin, end, radixKeyBytes, compare);
+    } else if (usePdqSort) {
+      runner.pdqSort(begin, end, compare);
     } else {
       runner.quickSort(begin, end, compare);
     }
@@ -661,6 +664,7 @@ void PrefixSort::sortRange(
             0,
             pool,
             config.reuseOrderedRanges,
+            config.usePdqSort,
             FullSortKeys::compare,
             FullSortKeys::row);
         return;
@@ -670,7 +674,7 @@ void PrefixSort::sortRange(
           generateSortLayout(rowContainer, compareFlags, config);
       if (layout.hasNormalizedKeys) {
         PrefixSort(rowContainer, layout, pool)
-            .sortInternal(rows, config.reuseOrderedRanges);
+            .sortInternal(rows, config.reuseOrderedRanges, config.usePdqSort);
         return;
       }
     }
@@ -691,7 +695,10 @@ uint64_t PrefixSort::maxRequiredBytes(size_t numRows) const {
       2 * pool_->alignment();
 }
 
-void PrefixSort::sortInternal(std::span<char*> rows, bool reuseOrderedRanges) {
+void PrefixSort::sortInternal(
+    std::span<char*> rows,
+    bool reuseOrderedRanges,
+    bool usePdqSort) {
   const auto numRows = rows.size();
   const auto entrySize = sortLayout_.entrySize;
   memory::ContiguousAllocation prefixBufferAlloc;
@@ -721,6 +728,7 @@ void PrefixSort::sortInternal(std::span<char*> rows, bool reuseOrderedRanges) {
         sortLayout_.radixKeyBytes,
         pool_,
         reuseOrderedRanges,
+        usePdqSort,
         compare,
         [&](char* entry) { return getRowAddrFromPrefixBuffer(entry); });
   };

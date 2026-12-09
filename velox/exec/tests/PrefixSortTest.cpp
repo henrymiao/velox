@@ -1125,5 +1125,38 @@ TEST_F(PrefixSortTest, fixedWidthRadixDispatch) {
   checkDispatch(makeRowVector({integers, wide}), false);
 }
 
+TEST_F(PrefixSortTest, pdqSort) {
+  std::vector<RowTypePtr> schemas{
+      ROW({VARCHAR(), INTEGER()}),
+      ROW({ARRAY(BIGINT()), ROW({VARCHAR(), INTEGER()}), BIGINT()}),
+  };
+  // With no nulls, 1 through 8 BIGINT keys produce 16 through 72 byte
+  // entries, including the fallback above 64 bytes.
+  for (size_t numKeys = 1; numKeys <= 8; ++numKeys) {
+    schemas.push_back(ROW(std::vector<TypePtr>(numKeys, BIGINT())));
+  }
+
+  for (const auto nullRatio : {0.0, 0.15}) {
+    SCOPED_TRACE(nullRatio);
+    VectorFuzzer fuzzer({.vectorSize = 256, .nullRatio = nullRatio}, pool());
+    for (const auto& schema : schemas) {
+      SCOPED_TRACE(schema->toString());
+      auto data = fuzzer.fuzzInputFlatRow(schema);
+      std::vector<CompareFlags> flags(schema->size());
+      for (size_t i = 0; i < flags.size(); ++i) {
+        flags[i].ascending = (i % 2 == 0);
+        flags[i].nullsFirst = (i % 2 == 1);
+      }
+      for (bool reuse : {false, true}) {
+        common::PrefixSortConfig config{128, 0, 16};
+        config.usePdqSort = true;
+        config.reuseOrderedRanges = reuse;
+        config.encodeNestedKeys = true;
+        testPrefixSort(flags, data, config);
+      }
+    }
+  }
+}
+
 } // namespace
 } // namespace facebook::velox::exec::prefixsort::test

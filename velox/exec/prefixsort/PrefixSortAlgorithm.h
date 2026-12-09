@@ -25,6 +25,8 @@
 #include <functional>
 #include <memory>
 
+#include <boost/sort/pdqsort/pdqsort.hpp>
+
 #include "velox/common/base/Exceptions.h"
 #include "velox/common/base/SimdUtil.h"
 
@@ -147,6 +149,53 @@ class PrefixSortRunner {
         detail::PrefixSortIterator(start, entrySize_),
         detail::PrefixSortIterator(end, entrySize_),
         compare);
+  }
+
+  template <typename TCompare>
+  void pdqSort(char* start, char* end, TCompare compare) const {
+    VELOX_DCHECK_LE(start, end);
+    VELOX_DCHECK_GT(entrySize_, 0);
+    VELOX_DCHECK_EQ((end - start) % entrySize_, 0);
+    VELOX_DCHECK_EQ(reinterpret_cast<uintptr_t>(start) % 8, 0);
+    auto dispatch = [&]<size_t kSize>() {
+      struct alignas(8) FixedEntry {
+        char bytes[kSize];
+      };
+      auto* begin = reinterpret_cast<FixedEntry*>(start);
+      auto* finish = reinterpret_cast<FixedEntry*>(end);
+      boost::sort::pdqsort_branchless(
+          begin, finish, [&](const FixedEntry& a, const FixedEntry& b) {
+            return compare(
+                       const_cast<char*>(a.bytes), const_cast<char*>(b.bytes)) <
+                0;
+          });
+    };
+    switch (entrySize_) {
+      case 16:
+        dispatch.template operator()<16>();
+        return;
+      case 24:
+        dispatch.template operator()<24>();
+        return;
+      case 32:
+        dispatch.template operator()<32>();
+        return;
+      case 40:
+        dispatch.template operator()<40>();
+        return;
+      case 48:
+        dispatch.template operator()<48>();
+        return;
+      case 56:
+        dispatch.template operator()<56>();
+        return;
+      case 64:
+        dispatch.template operator()<64>();
+        return;
+      default:
+        quickSort(start, end, compare);
+        return;
+    }
   }
 
   static constexpr uint32_t kRadixMinBucketRows = 64;

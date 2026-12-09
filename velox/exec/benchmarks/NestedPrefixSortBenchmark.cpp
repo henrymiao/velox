@@ -29,6 +29,7 @@ DEFINE_int32(rows, 100'000, "Number of input rows.");
 DEFINE_int32(rounds, 4, "Measured runs after a warmup.");
 DEFINE_uint32(seed, 19, "Input permutation seed.");
 DEFINE_string(case_name, "", "Run the named scenario (empty runs all).");
+DEFINE_bool(use_pdqsort, false, "Use boost::sort::pdqsort_branchless.");
 
 namespace {
 void shuffleRanks(std::vector<int64_t>& ranks) {
@@ -198,6 +199,7 @@ void benchmark(const Scenario& scenario, memory::MemoryPool* pool) {
   config.enabledRadixSort = false;
   config.reuseOrderedRanges = false;
   config.encodeNestedKeys = true;
+  config.usePdqSort = FLAGS_use_pdqsort;
   for (int round = -1; round < FLAGS_rounds; ++round) {
     auto rows = input;
     auto work = memory::memoryManager()->addLeafPool();

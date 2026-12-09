@@ -160,7 +160,10 @@ class PrefixSort {
   // swap buffer.
   uint64_t maxRequiredBytes(size_t numRows) const;
 
-  void sortInternal(std::span<char*> rows, bool reuseOrderedRanges);
+  void sortInternal(
+      std::span<char*> rows,
+      bool reuseOrderedRanges,
+      bool usePdqSort = false);
 
   int compareAllNormalizedKeys(char* left, char* right);
 

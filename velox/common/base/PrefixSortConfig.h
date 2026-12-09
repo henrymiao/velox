@@ -54,5 +54,9 @@ struct PrefixSortConfig {
   /// Encode complete variable-width sort keys when an ordering includes
   /// eligible ARRAY or ROW columns.
   bool encodeNestedKeys{false};
+
+  /// Use boost::sort::pdqsort_branchless in place of quickSort for fixed
+  /// entry sizes supported by the comparison dispatcher.
+  bool usePdqSort{false};
 };
 } // namespace facebook::velox::common
