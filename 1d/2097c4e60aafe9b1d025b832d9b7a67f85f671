@@ -1,0 +1,21 @@
+velox/exec/tests/PrefixSortTest.cpp
+  s_07049cba945f6d::t_a2e43b40f5dbf6 1128-1160
+velox/exec/prefixsort/PrefixSortAlgorithm.h
+  s_07049cba945f6d::t_7bf61badf7a5e0 28-29,154-200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1d2097c4e60aafe9b1d025b832d9b7a67f85f671",
+  "prompts": {},
+  "sessions": {
+    "s_07049cba945f6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2540a-a064-7952-83d1-356b5a7ae7c2",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": null
+    }
+  }
+}
