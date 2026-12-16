@@ -18,6 +18,8 @@
 #include <cstring>
 #include <type_traits>
 
+#include "velox/common/testutil/TestValue.h"
+
 using namespace facebook::velox::exec::prefixsort;
 
 namespace facebook::velox::exec {
@@ -269,7 +271,10 @@ PrefixSortLayout PrefixSortLayout::generate(
     uint32_t maxNormalizedKeySize,
     uint32_t maxStringPrefixLength,
     const std::vector<std::optional<uint32_t>>& maxStringLengths,
-    bool enabledRadixSort) {
+    bool enabledRadixSort,
+    const std::vector<bool>& fixedStringLengths) {
+  VELOX_CHECK(
+      fixedStringLengths.empty() || fixedStringLengths.size() == types.size());
   return generateLayout(
       types,
       compareFlags,
@@ -277,7 +282,10 @@ PrefixSortLayout PrefixSortLayout::generate(
       maxStringPrefixLength,
       enabledRadixSort,
       [&](auto i) {
-        return ColumnInfo{columnHasNulls[i], maxStringLengths[i], false};
+        return ColumnInfo{
+            columnHasNulls[i],
+            maxStringLengths[i],
+            !fixedStringLengths.empty() && fixedStringLengths[i]};
       });
 }
 
@@ -437,7 +445,8 @@ uint64_t PrefixSort::maxRequiredBytes(
 }
 
 namespace {
-// Checks cancellation once every kCancellationCheckRowInterval comparisons.
+// Checks cancellation once every kCancellationCheckRowInterval rows or
+// comparisons.
 class CancellationChecker {
  public:
   static constexpr uint32_t kCancellationCheckRowInterval{1 << 16};
@@ -448,6 +457,8 @@ class CancellationChecker {
   FOLLY_ALWAYS_INLINE void tick() {
     if (FOLLY_UNLIKELY(--countdown_ == 0)) {
       countdown_ = kCancellationCheckRowInterval;
+      common::testutil::TestValue::adjust(
+          "facebook::velox::exec::PrefixSort::checkCancellation", nullptr);
       if (FOLLY_UNLIKELY(token_.isCancellationRequested())) {
         VELOX_USER_FAIL("Task cancelled");
       }
@@ -487,6 +498,9 @@ void PrefixSort::sortRange(
     std::sort(rows.begin(), rows.end(), less);
     return;
   }
+  if (FOLLY_UNLIKELY(cancellationToken.isCancellationRequested())) {
+    VELOX_USER_FAIL("Task cancelled");
+  }
   CancellationChecker cancellationChecker{cancellationToken};
   std::sort(rows.begin(), rows.end(), [&](char* lhs, char* rhs) {
     cancellationChecker.tick();
@@ -519,9 +533,8 @@ void PrefixSort::sortInternal(
   }
   char* prefixBuffer = prefixBufferAlloc.data<char>();
   const auto checkCancellation = [&](size_t row) {
-    static constexpr size_t kCancellationCheckRowInterval{1 << 16};
     if (cancellationToken.canBeCancelled() &&
-        row % kCancellationCheckRowInterval == 0 &&
+        row % CancellationChecker::kCancellationCheckRowInterval == 0 &&
         FOLLY_UNLIKELY(cancellationToken.isCancellationRequested())) {
       VELOX_USER_FAIL("Task cancelled");
     }
@@ -529,7 +542,7 @@ void PrefixSort::sortInternal(
 
   // Extracts rows, and stores the serialized normalized keys plus the row
   // address (in row container) to prefix sort buffer.
-  for (auto i = 0; i < rows.size(); ++i) {
+  for (size_t i = 0; i < numRows; ++i) {
     checkCancellation(i);
     extractRowAndEncodePrefixKeys(rows[i], prefixBuffer + entrySize * i);
   }
@@ -589,7 +602,9 @@ void PrefixSort::sortInternal(
               [&](char* lhs, char* rhs) {
                 cancellationChecker.tick();
                 return compare(lhs, rhs);
-              });
+              },
+              /*completeKey=*/true,
+              [&] { cancellationChecker.tick(); });
         }
       } else {
         quickSort(compare);
@@ -598,7 +613,7 @@ void PrefixSort::sortInternal(
   }
 
   // Output sorted row addresses.
-  for (auto i = 0; i < rows.size(); ++i) {
+  for (size_t i = 0; i < numRows; ++i) {
     checkCancellation(i);
     rows[i] = getRowAddrFromPrefixBuffer(prefixBuffer + i * entrySize);
   }

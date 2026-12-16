@@ -260,11 +260,20 @@ TEST_F(PrefixSortAlgorithmTest, radixSortSkipsConstantDigitsOfCompleteKey) {
       sizeof(RadixRecord), reinterpret_cast<char*>(&scratch));
   auto* start = reinterpret_cast<char*>(rows.data());
   size_t comparisons = 0;
-  runner.radixSort(start, start + sizeof(rows), 16, [&](char*, char*) {
-    ++comparisons;
-    return 0;
-  });
+  size_t ticks = 0;
+  runner.radixSort(
+      start,
+      start + sizeof(rows),
+      16,
+      [&](char*, char*) {
+        ++comparisons;
+        return 0;
+      },
+      /*completeKey=*/true,
+      [&] { ++ticks; });
   EXPECT_EQ(comparisons, 0);
+  // Each word needs a histogram and a scan against the first record.
+  EXPECT_EQ(ticks, 2 * (rows.size() + rows.size() - 1));
 }
 
 } // namespace facebook::velox::exec::prefixsort::test

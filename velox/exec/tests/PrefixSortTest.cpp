@@ -18,6 +18,8 @@
 #include <gtest/gtest.h>
 
 #include "velox/common/base/ConcurrentRuntimeStatWriter.h"
+#include "velox/common/base/tests/GTestUtils.h"
+#include "velox/common/testutil/TestValue.h"
 #include "velox/exec/PrefixSort.h"
 #include "velox/exec/tests/utils/OperatorTestBase.h"
 #include "velox/functions/prestosql/types/TimestampWithTimeZoneType.h"
@@ -213,6 +215,78 @@ TEST_F(PrefixSortTest, validateSortFlagsBeforeDispatch) {
           VeloxException);
     }
   }
+}
+
+TEST_F(PrefixSortTest, cancelledSubrange) {
+  const auto data = makeRowVector({makeFlatVector<int32_t>({3, 2, 1})});
+  RowContainer container({INTEGER()}, pool());
+  auto rows = storeRows(data->size(), data, &container);
+  const auto original = rows;
+  folly::CancellationSource source;
+  source.requestCancellation();
+  VELOX_ASSERT_THROW(
+      PrefixSort::sortRange(
+          &container,
+          {kAsc},
+          {},
+          pool(),
+          std::span(rows).first(2),
+          source.getToken()),
+      "Task cancelled");
+  EXPECT_EQ(rows, original);
+}
+
+#ifndef NDEBUG
+TEST_F(PrefixSortTest, cancelDuringRadixSort) {
+  // These keys never require a comparison. The first interval covers the
+  // histogram, the second covers either partitioning or a common-word scan.
+  constexpr int32_t kRows = (1 << 16) + 1;
+  common::PrefixSortConfig config;
+  config.enabledRadixSort = true;
+  for (bool commonWord : {false, true}) {
+    SCOPED_TRACE(commonWord);
+    VectorPtr key;
+    if (commonWord) {
+      key = makeFlatVector<int64_t>(kRows, [](auto) { return 42; });
+    } else {
+      key = makeFlatVector<int8_t>(kRows, [](auto i) { return i % 127; });
+    }
+    RowContainer container({key->type()}, pool());
+    auto rows = storeRows(kRows, makeRowVector({key}), &container);
+    const auto original = rows;
+    for (int cancelAt : {1, 2}) {
+      SCOPED_TRACE(cancelAt);
+      folly::CancellationSource source;
+      ConcurrentRuntimeStatWriter writer;
+      RuntimeStatWriterScopeGuard guard(&writer);
+      int checks = 0;
+      SCOPED_TESTVALUE_SET(
+          "facebook::velox::exec::PrefixSort::checkCancellation",
+          std::function<void(void*)>([&](void*) {
+            if (++checks == cancelAt) {
+              source.requestCancellation();
+            }
+          }));
+      VELOX_ASSERT_THROW(
+          PrefixSort::sortRange(
+              &container, {kAsc}, config, pool(), rows, source.getToken()),
+          "Task cancelled");
+      EXPECT_EQ(
+          writer.runtimeStats().at("numFixedWidthRadixSortRows").sum, kRows);
+      EXPECT_EQ(checks, cancelAt);
+      EXPECT_EQ(rows, original);
+    }
+  }
+}
+#endif
+
+TEST_F(PrefixSortTest, largeRangeWorkspace) {
+  RowContainer container({TINYINT()}, pool());
+  constexpr size_t kRows = size_t{1} << 31;
+  // No rows or sort buffers are allocated for this estimate.
+  EXPECT_GE(
+      PrefixSort::maxRequiredBytes(&container, {kAsc}, {}, pool(), kRows),
+      kRows * (sizeof(uint64_t) + sizeof(char*)));
 }
 
 TEST_F(PrefixSortTest, subrange) {
@@ -590,6 +664,24 @@ TEST_F(PrefixSortTest, makeSortLayoutForString) {
   ASSERT_EQ(sortLayoutTwoKeys.encodeSizes.size(), 2);
   ASSERT_EQ(sortLayoutTwoKeys.encodeSizes[0], 9);
   ASSERT_EQ(sortLayoutTwoKeys.encodeSizes[1], 9);
+}
+
+TEST_F(PrefixSortTest, fixedStringLayoutEstimate) {
+  for (const auto& type : std::vector<TypePtr>{VARCHAR(), VARBINARY()}) {
+    for (uint32_t width : {8, 16}) {
+      const auto layout = PrefixSortLayout::generate(
+          {type}, {false}, {kAsc}, 128, 16, {width}, true, {true});
+      EXPECT_EQ(layout.entrySize, width + sizeof(char*));
+      EXPECT_EQ(layout.radixKeyBytes, width);
+      const auto variable = PrefixSortLayout::generate(
+          {type}, {false}, {kAsc}, 128, 16, {width}, true);
+      EXPECT_EQ(variable.entrySize, width + 8 + sizeof(char*));
+    }
+  }
+  const auto partial = PrefixSortLayout::generate(
+      {VARCHAR()}, {false}, {kAsc}, 128, 16, {17}, true, {true});
+  EXPECT_EQ(partial.nonPrefixSortStartIndex, 0);
+  EXPECT_EQ(partial.radixKeyBytes, 0);
 }
 
 TEST_F(PrefixSortTest, uniformStringWidth) {

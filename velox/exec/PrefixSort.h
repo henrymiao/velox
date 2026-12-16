@@ -77,6 +77,8 @@ struct PrefixSortLayout {
   /// Number of significant bytes for MSD sorting. Zero selects comparison sort.
   const uint32_t radixKeyBytes{0};
 
+  /// fixedStringLengths marks keys whose non-null values all have the
+  /// specified maximum length. Without that guarantee, reserve a length byte.
   static PrefixSortLayout generate(
       const std::vector<TypePtr>& types,
       const std::vector<bool>& columnHasNulls,
@@ -84,7 +86,8 @@ struct PrefixSortLayout {
       uint32_t maxNormalizedKeySize,
       uint32_t maxStringPrefixLength,
       const std::vector<std::optional<uint32_t>>& maxStringLengths,
-      bool enabledRadixSort = false);
+      bool enabledRadixSort = false,
+      const std::vector<bool>& fixedStringLengths = {});
 
   /// Optimizes the order of sort key columns to maximize the number of prefix
   /// sort keys for acceleration. This only applies for use case which doesn't

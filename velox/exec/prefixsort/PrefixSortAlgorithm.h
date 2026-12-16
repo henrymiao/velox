@@ -114,6 +114,10 @@ class PrefixSortIterator {
   const uint64_t entrySize_;
   char* prefix_;
 };
+
+struct NoopTick {
+  FOLLY_ALWAYS_INLINE void operator()() const noexcept {}
+};
 } // namespace detail
 
 /// Provides methods (mostly required by the sort
@@ -166,13 +170,15 @@ class PrefixSortRunner {
   /// be aligned to 8 bytes, and entrySize must be a multiple of 8 bytes.
   /// compare is a full three-way comparator.
   /// Set completeKey to false to resolve ties with compare at the last digit.
-  template <typename TCompare>
+  /// tick accounts for work in radix passes that never invoke compare.
+  template <typename TCompare, typename TTick = detail::NoopTick>
   void radixSort(
       char* start,
       char* end,
       uint32_t numKeyBytes,
       TCompare compare,
-      bool completeKey = true) const {
+      bool completeKey = true,
+      TTick tick = {}) const {
     VELOX_CHECK_GT(entrySize_, 0);
     VELOX_CHECK_EQ(entrySize_ % sizeof(uint64_t), 0);
     VELOX_CHECK(start <= end, "Invalid radix sort range.");
@@ -181,11 +187,14 @@ class PrefixSortRunner {
     VELOX_CHECK_LE(numKeyBytes, kMaxRadixKeyBytes);
     VELOX_CHECK_LE(numKeyBytes, entrySize_);
     if (entrySize_ == 16) {
-      radixSortInternal<16>(start, end, 0, numKeyBytes, compare, completeKey);
+      radixSortInternal<16>(
+          start, end, 0, numKeyBytes, compare, completeKey, tick);
     } else if (entrySize_ == 24) {
-      radixSortInternal<24>(start, end, 0, numKeyBytes, compare, completeKey);
+      radixSortInternal<24>(
+          start, end, 0, numKeyBytes, compare, completeKey, tick);
     } else {
-      radixSortInternal<0>(start, end, 0, numKeyBytes, compare, completeKey);
+      radixSortInternal<0>(
+          start, end, 0, numKeyBytes, compare, completeKey, tick);
     }
   }
 
@@ -213,14 +222,15 @@ class PrefixSortRunner {
     simd::memcpy(*rhs, swapBuffer_, entrySize_);
   }
 
-  template <uint32_t kEntrySize, typename TCompare>
+  template <uint32_t kEntrySize, typename TCompare, typename TTick>
   void radixSortInternal(
       char* start,
       char* end,
       uint32_t depth,
       uint32_t numKeyBytes,
       TCompare& compare,
-      bool completeKey) const {
+      bool completeKey,
+      TTick& tick) const {
     const auto stride = kEntrySize == 0 ? entrySize_ : kEntrySize;
     const size_t numRows = (end - start) / stride;
     if (numRows < 2) {
@@ -240,6 +250,7 @@ class PrefixSortRunner {
       };
       std::array<size_t, 256> ends{};
       for (auto* record = start; record != end; record += stride) {
+        tick();
         ++ends[digit(record)];
       }
       if (ends[digit(start)] == numRows) {
@@ -254,6 +265,7 @@ class PrefixSortRunner {
           const auto firstWord = loadWord(start);
           uint64_t differences = 0;
           for (auto* record = start + stride; record != end; record += stride) {
+            tick();
             differences |= loadWord(record) ^ firstWord;
           }
           const uint32_t commonBytes = std::countl_zero(differences) / 8;
@@ -276,6 +288,7 @@ class PrefixSortRunner {
         auto* pos = next[b];
         auto* bucketEnd = start + ends[b] * stride;
         while (pos != bucketEnd) {
+          tick();
           const auto target = digit(pos);
           if (target == b) {
             pos += stride;
@@ -309,7 +322,8 @@ class PrefixSortRunner {
               depth + 1,
               numKeyBytes,
               compare,
-              completeKey);
+              completeKey,
+              tick);
         }
         bucketStart = bucketEnd;
       }

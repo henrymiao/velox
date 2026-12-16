@@ -31,6 +31,11 @@ DEFINE_bool(
     common::PrefixSortConfig{}.enabledRadixSort,
     "Use the fixed-width radix backend for eligible PrefixSort cases.");
 
+DEFINE_bool(
+    cancellable_sort,
+    false,
+    "Pass a live cancellation token without requesting cancellation.");
+
 namespace {
 
 class TestCase {
@@ -60,7 +65,7 @@ class TestCase {
   auto sort(const common::PrefixSortConfig& config) const {
     std::vector<char*, memory::StlAllocator<char*>> sorted(
         rows_.begin(), rows_.end(), *pool_);
-    PrefixSort::sort(data_.get(), compareFlags_, config, pool_, sorted);
+    PrefixSort::sort(data_.get(), compareFlags_, config, pool_, sorted, token_);
     return sorted;
   }
 
@@ -94,6 +99,9 @@ class TestCase {
     }
   }
 
+  const folly::CancellationSource source_;
+  const folly::CancellationToken token_{
+      FLAGS_cancellable_sort ? source_.getToken() : folly::CancellationToken{}};
   // Rows address stored in RowContainer
   std::vector<char*> rows_;
   std::unique_ptr<RowContainer> data_;
