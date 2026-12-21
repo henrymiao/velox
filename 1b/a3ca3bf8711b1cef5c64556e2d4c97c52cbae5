@@ -1,0 +1,49 @@
+velox/exec/sort/NormalizedKeyLayout.cpp
+  s_7f200d51aae354::t_4da8d963e6cf59 58-59,61-62,64-65,68-78,84
+velox/exec/sort/KeyNormalizer.cpp
+  s_7f200d51aae354::t_c7aa4ed3a5c3a3 18,20,41-43,67-68
+velox/exec/sort/tests/KeyNormalizerTest.cpp
+  s_7f200d51aae354::t_6c2e327040cac3 536-552
+  s_7f200d51aae354::t_a6d776b5cc3b72 535
+  s_7f200d51aae354::t_4b6f3f56481a6d 553-554
+velox/exec/sort/KeyNormalizer.h
+  s_7f200d51aae354::t_c7aa4ed3a5c3a3 19,183-185,210-211,230-231
+  s_7f200d51aae354::t_4da8d963e6cf59 22,24,58-66,69-75
+  s_7f200d51aae354::t_899d9eeb947d25 68,82-87
+  s_7f200d51aae354::t_52aae9ca5461fc 67
+velox/exec/sort/tests/NormalizedKeyLayoutTest.cpp
+  s_7f200d51aae354::t_252f7d8b863fdd 158-160,178-204
+  s_7f200d51aae354::t_b02ff1c24a700e 205-206
+velox/exec/sort/tests/RowSorterTest.cpp
+  s_7f200d51aae354::t_e2ecace97461e0 94-95,119,126
+  s_7f200d51aae354::t_ef0db4d97cf81f 271,274-275,278-279,282,295-297
+  s_7f200d51aae354::t_6c2e327040cac3 276-277
+  s_7f200d51aae354::t_f4d3b039df9de1 272-273,280-281,283-294
+  s_7f200d51aae354::t_f865270f63cc9f 298
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "1ba3ca3bf8711b1cef5c64556e2d4c97c52cbae5",
+  "prompts": {},
+  "sessions": {
+    "s_7f200d51aae354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27cce-73f8-7ed1-86b0-ae79a3c2bd3c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_252f7d8b863fdd": 21,
+    "t_4da8d963e6cf59": 21,
+    "t_6c2e327040cac3": 30,
+    "t_899d9eeb947d25": 30,
+    "t_c7aa4ed3a5c3a3": 21,
+    "t_e2ecace97461e0": 21,
+    "t_ef0db4d97cf81f": 20,
+    "t_f4d3b039df9de1": 30
+  }
+}
