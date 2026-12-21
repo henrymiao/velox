@@ -1,0 +1,40 @@
+velox/exec/sort/tests/RowSorterTest.cpp
+  s_7f200d51aae354::t_629dd192d26e9a 438-440,442,450-452,457,459,517-518,537
+velox/exec/tests/AggregationTest.cpp
+  s_7f200d51aae354::t_83c0e1425adbb1 2672
+  s_7f200d51aae354::t_e030ec4bfbb850 2644-2650,2667-2671,2674
+velox/exec/sort/KeyNormalizer.h
+  s_7f200d51aae354::t_6986c7391d8bfe 190
+  s_7f200d51aae354::t_88e39315269c9e 98
+  s_7f200d51aae354::t_83c0e1425adbb1 96-97,141-142,171-189
+velox/exec/sort/KeyNormalizer.cpp
+  s_7f200d51aae354::t_83c0e1425adbb1 95-102
+velox/exec/sort/tests/NormalizedKeyLayoutTest.cpp
+  s_7f200d51aae354::t_629dd192d26e9a 110,115
+  s_7f200d51aae354::t_0af739ce265878 107,111-112
+velox/exec/sort/tests/KeyNormalizerTest.cpp
+  s_7f200d51aae354::t_83c0e1425adbb1 645-652
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "7c7c265ba9d76b2fe58e90bd50953d57a1b50763",
+  "prompts": {},
+  "sessions": {
+    "s_7f200d51aae354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27cce-73f8-7ed1-86b0-ae79a3c2bd3c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_0af739ce265878": 43,
+    "t_629dd192d26e9a": 41,
+    "t_83c0e1425adbb1": 41,
+    "t_88e39315269c9e": 41,
+    "t_e030ec4bfbb850": 47
+  }
+}
