@@ -1,0 +1,37 @@
+velox/exec/sort/tests/NormalizedKeyLayoutTest.cpp
+  s_7f200d51aae354::t_252f7d8b863fdd 158-160,178-204
+  s_7f200d51aae354::t_b02ff1c24a700e 205-206
+velox/exec/sort/tests/RowSorterTest.cpp
+  s_7f200d51aae354::t_e2ecace97461e0 94-95,119,126,291-295
+  s_7f200d51aae354::t_ef0db4d97cf81f 271-290,296-298
+velox/exec/sort/KeyNormalizer.h
+  s_7f200d51aae354::t_c7aa4ed3a5c3a3 19,176-178,203-204,223-224
+  s_7f200d51aae354::t_4da8d963e6cf59 22,58-70
+velox/exec/sort/KeyNormalizer.cpp
+  s_7f200d51aae354::t_c7aa4ed3a5c3a3 18,20,41-43,67-68
+velox/exec/sort/NormalizedKeyLayout.cpp
+  s_7f200d51aae354::t_4da8d963e6cf59 58-59,61-62,64-65,68-78,84
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "1ae9594d959a42ea3f1ee9abdbfe48406416eed0",
+  "prompts": {},
+  "sessions": {
+    "s_7f200d51aae354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27cce-73f8-7ed1-86b0-ae79a3c2bd3c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Henry miao <henrymiao98@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_252f7d8b863fdd": 21,
+    "t_4da8d963e6cf59": 21,
+    "t_c7aa4ed3a5c3a3": 21,
+    "t_e2ecace97461e0": 21,
+    "t_ef0db4d97cf81f": 20
+  }
+}
