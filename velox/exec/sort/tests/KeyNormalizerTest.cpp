@@ -642,6 +642,14 @@ TEST_F(KeyNormalizerTest, compare) {
   testCompare<Timestamp>();
 }
 
+TEST_F(KeyNormalizerTest, fuzzyBoolean) {
+  testFuzz<TypeKind::BOOLEAN>();
+}
+
+TEST_F(KeyNormalizerTest, fuzzyTinyInt) {
+  testFuzz<TypeKind::TINYINT>();
+}
+
 TEST_F(KeyNormalizerTest, fuzzySmallInt) {
   testFuzz<TypeKind::SMALLINT>();
 }

@@ -92,6 +92,14 @@ FOLLY_ALWAYS_INLINE void normalizeRowKey(
     char* row,
     char* entry) {
   switch (typeKind) {
+    case TypeKind::BOOLEAN: {
+      normalizeRowKey<bool>(normalizer, layout, index, rowColumn, row, entry);
+      return;
+    }
+    case TypeKind::TINYINT: {
+      normalizeRowKey<int8_t>(normalizer, layout, index, rowColumn, row, entry);
+      return;
+    }
     case TypeKind::SMALLINT: {
       normalizeRowKey<int16_t>(
           normalizer, layout, index, rowColumn, row, entry);

@@ -93,9 +93,9 @@ class KeyNormalizer {
     }
   }
 
-  /// Encodes a value of a primitive type (int16_t, int32_t, int64_t, int128_t,
-  /// their unsigned versions, float, double, Timestamp, StringView) into
-  /// 'encodeSize' bytes at 'dest':
+  /// Encodes a value of a primitive type (bool, int8_t, int16_t, int32_t,
+  /// int64_t, int128_t, uint16_t, uint32_t, uint64_t, float, double, Timestamp,
+  /// StringView) into 'encodeSize' bytes at 'dest':
   /// 1. If 'includeNullByte', the first byte is the null byte. It is 0 if the
   ///    value is null and nulls go first, or the value is not null and nulls
   ///    go last. Otherwise it is 1. A key without nulls can skip it.
@@ -138,6 +138,8 @@ class KeyNormalizer {
 #define SCALAR_CASE(kind) \
   case TypeKind::kind:    \
     return nullByteSize + sizeof(TypeTraits<TypeKind::kind>::NativeType);
+      SCALAR_CASE(BOOLEAN)
+      SCALAR_CASE(TINYINT)
       SCALAR_CASE(SMALLINT)
       SCALAR_CASE(INTEGER)
       SCALAR_CASE(BIGINT)
@@ -165,6 +167,26 @@ class KeyNormalizer {
 
   const NormalizedKeyLayout& layout_;
 };
+
+template <>
+FOLLY_ALWAYS_INLINE void KeyNormalizer::encodeNoNulls(
+    bool value,
+    char* dest,
+    uint32_t /*encodeSize*/,
+    bool ascending) {
+  const uint8_t byte = value;
+  *dest = static_cast<char>(ascending ? byte : ~byte);
+}
+
+template <>
+FOLLY_ALWAYS_INLINE void KeyNormalizer::encodeNoNulls(
+    int8_t value,
+    char* dest,
+    uint32_t /*encodeSize*/,
+    bool ascending) {
+  const uint8_t byte = static_cast<uint8_t>(value) ^ 0x80;
+  *dest = static_cast<char>(ascending ? byte : ~byte);
+}
 
 /// Assuming that value is little-endian encoded, means:
 /// for an unsigned integer '0x aa bb cc dd', The content of bytes,

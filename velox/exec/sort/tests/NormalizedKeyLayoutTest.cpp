@@ -104,15 +104,15 @@ TEST_F(NormalizedKeyLayoutTest, optimizeSortKeysOrder) {
       {ROW({BIGINT(), BIGINT()}), {0, 1}, {0, 1}},
       {ROW({BIGINT(), BIGINT()}), {1, 0}, {1, 0}},
       {ROW({BIGINT(), BIGINT(), BIGINT()}), {1, 0}, {1, 0}},
-      {ROW({BIGINT(), BIGINT(), BIGINT()}), {1, 0}, {1, 0}},
+      {ROW({ARRAY(BIGINT()), VARCHAR(), BOOLEAN()}), {0, 1, 2}, {2, 1, 0}},
       {ROW({BIGINT(), SMALLINT(), BIGINT()}), {0, 1}, {1, 0}},
       {ROW({BIGINT(), SMALLINT(), VARCHAR()}), {0, 1, 2}, {1, 0, 2}},
-      {ROW({TINYINT(), BIGINT(), VARCHAR(), TINYINT(), INTEGER(), VARCHAR()}),
-       {2, 1, 0, 4, 5, 3},
-       {4, 1, 2, 5, 0, 3}},
+      {ROW({BOOLEAN(), BIGINT(), VARCHAR(), TINYINT(), INTEGER(), VARCHAR()}),
+       {2, 1, 3, 4, 5, 0},
+       {3, 0, 4, 1, 2, 5}},
       {ROW({INTEGER(), BIGINT(), VARCHAR(), TINYINT(), INTEGER(), VARCHAR()}),
        {5, 4, 3, 2, 1, 0},
-       {4, 0, 1, 5, 2, 3}}};
+       {3, 4, 0, 1, 5, 2}}};
 
   for (const auto& testData : testSettings) {
     SCOPED_TRACE(testData.debugString());

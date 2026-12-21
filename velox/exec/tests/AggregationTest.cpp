@@ -33,7 +33,6 @@
 #include "velox/exec/PlanNodeStats.h"
 #include "velox/exec/StreamingAggregation.h"
 #include "velox/exec/Values.h"
-#include "velox/exec/sort/KeyNormalizer.h"
 #include "velox/exec/sort/RowSorter.h"
 #include "velox/exec/tests/utils/ArbitratorTestUtil.h"
 #include "velox/exec/tests/utils/AssertQueryBuilder.h"
@@ -2642,6 +2641,13 @@ TEST_F(AggregationTest, spillPrefixSortOptimization) {
   }
 
   createDuckDbTable(vectors);
+  // Spill orders the non-null fixed-width keys by size, then normalizes
+  // a prefix of the first string key.
+  constexpr uint32_t kOneKeyBytes = sizeof(int8_t);
+  constexpr uint32_t kTwoKeyBytes = kOneKeyBytes + sizeof(int16_t);
+  constexpr uint32_t kThreeKeyBytes = kTwoKeyBytes + sizeof(int32_t);
+  constexpr uint32_t kFixedKeyBytes = kThreeKeyBytes + sizeof(int64_t);
+
   struct {
     bool prefixSortSpillEnabled;
     uint32_t maxNormalizedKeyBytes;
@@ -2658,81 +2664,14 @@ TEST_F(AggregationTest, spillPrefixSortOptimization) {
     }
   } testSettings[] = {
       {true, 0, 0, 0},
-      {false, 0, 0, 0},
-      {true,
-       KeyNormalizer::encodedSize(TypeKind::SMALLINT, 12, false).value() - 1,
-       0,
-       0},
-      {false,
-       KeyNormalizer::encodedSize(TypeKind::SMALLINT, 12, false).value() - 1,
-       0,
-       0},
-      {true,
-       KeyNormalizer::encodedSize(TypeKind::SMALLINT, 12, false).value(),
-       0,
-       1},
-      {false,
-       KeyNormalizer::encodedSize(TypeKind::SMALLINT, 12, false).value(),
-       0,
-       0},
-      {true, 1'000'000, 0, 4},
+      {true, kOneKeyBytes, 0, 1},
+      {true, kTwoKeyBytes, 0, 2},
+      {true, kThreeKeyBytes, 0, 3},
+      {true, kFixedKeyBytes - 1, 0, 3},
+      {true, kFixedKeyBytes, 0, 4},
+      {true, 1'000'000, 0, 5},
       {false, 1'000'000, 0, 0},
-      {true, 1'000'000, 1'000'000, 0},
-      {false, 1'000'000, 1'000'000, 0},
-      {true,
-       KeyNormalizer::encodedSize(TypeKind::SMALLINT, 12, false).value() +
-           KeyNormalizer::encodedSize(TypeKind::INTEGER, 12, false).value(),
-       0,
-       2},
-      {false,
-       KeyNormalizer::encodedSize(TypeKind::SMALLINT, 12, false).value() +
-           KeyNormalizer::encodedSize(TypeKind::INTEGER, 12, false).value(),
-       0,
-       0},
-      {true,
-       KeyNormalizer::encodedSize(TypeKind::SMALLINT, 12, false).value() +
-           KeyNormalizer::encodedSize(TypeKind::INTEGER, 12, false).value(),
-       1'000'000,
-       0},
-      {false,
-       KeyNormalizer::encodedSize(TypeKind::SMALLINT, 12, false).value() +
-           KeyNormalizer::encodedSize(TypeKind::INTEGER, 12, false).value(),
-       1'000'000,
-       0},
-      {true,
-       KeyNormalizer::encodedSize(TypeKind::SMALLINT, 12, false).value() +
-           KeyNormalizer::encodedSize(TypeKind::BIGINT, 12, false).value(),
-       0,
-       2},
-      {false,
-       KeyNormalizer::encodedSize(TypeKind::SMALLINT, 12, false).value() +
-           KeyNormalizer::encodedSize(TypeKind::BIGINT, 12, false).value(),
-       0,
-       0},
-      {true,
-       KeyNormalizer::encodedSize(TypeKind::SMALLINT, 12, false).value() +
-           KeyNormalizer::encodedSize(TypeKind::BIGINT, 12, false).value() +
-           KeyNormalizer::encodedSize(TypeKind::INTEGER, 12, false).value() - 1,
-       0,
-       2},
-      {false,
-       KeyNormalizer::encodedSize(TypeKind::SMALLINT, 12, false).value() +
-           KeyNormalizer::encodedSize(TypeKind::BIGINT, 12, false).value() +
-           KeyNormalizer::encodedSize(TypeKind::INTEGER, 12, false).value() - 1,
-       0,
-       0},
-      {true,
-       KeyNormalizer::encodedSize(TypeKind::SMALLINT, 12, false).value() +
-           KeyNormalizer::encodedSize(TypeKind::BIGINT, 12, false).value() +
-           KeyNormalizer::encodedSize(TypeKind::INTEGER, 12, false).value(),
-       0,
-       3},
-      {false,
-       KeyNormalizer::encodedSize(TypeKind::SMALLINT, 12, false).value() +
-           KeyNormalizer::encodedSize(TypeKind::BIGINT, 12, false).value() +
-           KeyNormalizer::encodedSize(TypeKind::INTEGER, 12, false).value(),
-       0,
-       0}};
+      {true, 1'000'000, 1'000'000, 0}};
 
   for (const auto& testData : testSettings) {
     auto spillDirectory = TempDirectoryPath::create();

@@ -435,9 +435,11 @@ TEST_F(RowSorterTest, normalizesKeysOnlyWhenConfigAllows) {
   const auto booleanInput = makeRowVector({
       makeFlatVector<bool>({true, false, true}),
   });
+  const auto tinyintInput = makeRowVector({
+      makeNullableFlatVector<int8_t>({127, -128, std::nullopt, 0, -1}),
+  });
 
-  // Rows that normalize, rows below the minimum and keys that do not
-  // normalize. Each sorts.
+  // A nullable key needs one extra byte for the null marker.
   struct {
     RowVectorPtr input;
     common::PrefixSortConfig config;
@@ -445,13 +447,16 @@ TEST_F(RowSorterTest, normalizesKeysOnlyWhenConfigAllows) {
   } testSettings[] = {
       {bigintInput, alwaysNormalize_, true},
       {bigintInput, common::PrefixSortConfig{128, 4, 16}, false},
-      {booleanInput, alwaysNormalize_, false},
+      {booleanInput, common::PrefixSortConfig{1, 0, 16}, true},
+      {tinyintInput, common::PrefixSortConfig{2, 0, 16}, true},
+      {tinyintInput, common::PrefixSortConfig{1, 0, 16}, false},
   };
   for (const auto& testData : testSettings) {
     SCOPED_TRACE(
         fmt::format(
-            "{}, minNumRows {}",
+            "{}, maxNormalizedKeyBytes {}, minNumRows {}",
             testData.input->childAt(0)->type()->toString(),
+            testData.config.maxNormalizedKeyBytes,
             testData.config.minNumRows));
     ConcurrentRuntimeStatWriter statWriter;
     setThreadLocalRunTimeStatWriter(&statWriter);
@@ -509,8 +514,8 @@ TEST_F(RowSorterTest, makePlan) {
   const auto bigintInput = makeRowVector({
       makeFlatVector<int64_t>({3, 1, 2}),
   });
-  const auto booleanInput = makeRowVector({
-      makeFlatVector<bool>({true, false, true}),
+  const auto arrayInput = makeRowVector({
+      makeArrayVector<int32_t>({{3}, {1}, {2}}),
   });
 
   // Normalized keys when the config allows them and the key normalizes.
@@ -529,7 +534,7 @@ TEST_F(RowSorterTest, makePlan) {
        common::PrefixSortConfig{128, 4, 16},
        RowCompareAlgorithm::kStdSort,
        RowSortMethod::kCompareRowsStdSort},
-      {booleanInput,
+      {arrayInput,
        alwaysNormalize_,
        RowCompareAlgorithm::kTimSort,
        RowSortMethod::kCompareRowsTimSort},
