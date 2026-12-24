@@ -22,6 +22,7 @@ velox_add_library(
   RowSorter.cpp
   Sorter.cpp
   HEADERS
+  EntryPdqSort.h
   EntryQuickSort.h
   ExternalSorter.h
   KeyNormalizer.h
@@ -32,7 +33,7 @@ velox_add_library(
   Sorter.h
 )
 
-velox_link_libraries(velox_exec_sort velox_exec velox_key_encoder velox_vector)
+velox_link_libraries(velox_exec_sort velox_exec velox_key_encoder velox_vector Boost::headers)
 
 if(${VELOX_BUILD_TESTING})
   add_subdirectory(tests)

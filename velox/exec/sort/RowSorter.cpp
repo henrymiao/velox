@@ -16,9 +16,12 @@
 
 #include "velox/exec/sort/RowSorter.h"
 
+#include <folly/Function.h>
 #include <algorithm>
 
 #include "velox/common/base/RuntimeMetrics.h"
+#include "velox/common/testutil/TestValue.h"
+#include "velox/exec/sort/EntryPdqSort.h"
 #include "velox/exec/sort/EntryQuickSort.h"
 #include "velox/exec/sort/KeyNormalizer.h"
 #include "velox/exec/sort/NormalizedKeyBuffer.h"
@@ -49,6 +52,8 @@ class CancellationChecker {
   FOLLY_ALWAYS_INLINE void tick() {
     if (FOLLY_UNLIKELY(--countdown_ == 0)) {
       countdown_ = kCheckInterval;
+      common::testutil::TestValue::adjust(
+          "facebook::velox::exec::RowSorter::checkCancellation", this);
       if (FOLLY_UNLIKELY(token_.isCancellationRequested())) {
         VELOX_USER_FAIL("Task cancelled");
       }
@@ -139,6 +144,47 @@ FOLLY_ALWAYS_INLINE int compareTieBreakKeys(
     }
   }
   return result;
+}
+
+// Sample short runs across the input. Compare full keys because different
+// strings can share a normalized prefix.
+bool hasLowCardinality(
+    const NormalizedKeyBuffer& buffer,
+    size_t numRows,
+    bool mayTie,
+    folly::FunctionRef<int(const char*, const char*)> compare) {
+  constexpr size_t kRuns = 8;
+  constexpr size_t kRowsPerSample = 128;
+  constexpr size_t kSampleSize = 64;
+  constexpr size_t kSampleSizeWithTies = 4 * kSampleSize;
+  constexpr size_t kMinRepeatedGroups = 16;
+  const auto count = std::min(
+      numRows / kRowsPerSample, mayTie ? kSampleSizeWithTies : kSampleSize);
+  if (count < 4) {
+    return false;
+  }
+  const char* sample[kSampleSizeWithTies];
+  const size_t stride = numRows / kRuns;
+  for (size_t i = 0; i < count; ++i) {
+    sample[i] = buffer.entryAt((i % kRuns) * stride + i / kRuns);
+  }
+  std::sort(sample, sample + count, [&](auto left, auto right) {
+    return compare(left, right) < 0;
+  });
+
+  // Three-way partitioning helps when several groups repeat, especially
+  // when ties require row lookups. A single hot value can skew the sample.
+  size_t distinct = 1;
+  size_t repeatedGroups = 0;
+  bool previousEqual = false;
+  for (size_t i = 1; i < count; ++i) {
+    const bool equal = compare(sample[i - 1], sample[i]) == 0;
+    distinct += !equal;
+    repeatedGroups += equal && !previousEqual;
+    previousEqual = equal;
+  }
+  return distinct == 1 || (distinct * 4 <= count && repeatedGroups >= 2) ||
+      (mayTie && repeatedGroups >= kMinRepeatedGroups);
 }
 
 } // namespace
@@ -258,82 +304,81 @@ void RowSorter::sortNormalizedKeys(
   // Write the normalized keys and the row pointer of each row into its entry,
   // checking for cancellation between chunks of rows.
   NormalizedKeyBuffer buffer(layout, numRows, pool_);
-  const KeyNormalizer normalizer(layout);
-  for (size_t start = 0; start < numRows;
-       start += CancellationChecker::kCheckInterval) {
-    checkCancellation(start);
-    const auto numChunkRows =
-        std::min<size_t>(CancellationChecker::kCheckInterval, numRows - start);
-    normalizer.normalizeRows(
-        *rowContainer_,
-        rows.subspan(start, numChunkRows),
-        buffer.entryAt(start));
-  }
+  const auto normalize = [&] {
+    const KeyNormalizer normalizer(layout);
+    for (size_t start = 0; start < numRows;
+         start += CancellationChecker::kCheckInterval) {
+      checkCancellation(start);
+      const auto numChunkRows = std::min<size_t>(
+          CancellationChecker::kCheckInterval, numRows - start);
+      normalizer.normalizeRows(
+          *rowContainer_,
+          rows.subspan(start, numChunkRows),
+          buffer.entryAt(start));
+    }
+  };
 
   // Sort the entries, with the entry size known at compile time when there is
   // an instance for it. Unless the normalized keys hold all keys in full,
   // entries that tie on them compare the remaining keys in the container. A
   // sort that can be cancelled checks the token as it compares.
-  addThreadLocalRuntimeStat(
-      kNumPrefixSortKeys,
-      RuntimeCounter(layout.numNormalizedKeys, RuntimeCounter::Unit::kNone));
   const bool mayTie = layout.hasNonNormalizedKey ||
       layout.firstTieBreakKey < layout.numNormalizedKeys;
   withEntrySize(layout.entrySize, [&](auto fixedSize) {
     constexpr uint32_t kEntrySize = decltype(fixedSize)::value;
+    EntryPdqSort<kEntrySize> pdqSort(buffer.begin(), numRows);
+    normalize();
+    addThreadLocalRuntimeStat(
+        kNumPrefixSortKeys,
+        RuntimeCounter(layout.numNormalizedKeys, RuntimeCounter::Unit::kNone));
 
-    // Only the run-time size swaps entries through a buffer.
-    BufferPtr swapBuffer;
-    if constexpr (kEntrySize == 0) {
-      swapBuffer = AlignedBuffer::allocate<char>(layout.entrySize, pool_);
-    }
-    BasicEntryQuickSort<kEntrySize> quickSort(
-        layout.entrySize,
-        swapBuffer != nullptr ? swapBuffer->asMutable<char>() : nullptr);
+    const auto dispatch = [&](const auto& compare) {
+      BufferPtr swapBuffer;
+      if constexpr (kEntrySize != 0) {
+        if (!hasLowCardinality(buffer, numRows, mayTie, compare)) {
+          pdqSort.pdqSort(compare);
+          return;
+        }
+      } else {
+        // Normalization has released its temporary string buffer by now.
+        swapBuffer = AlignedBuffer::allocate<char>(layout.entrySize, pool_);
+      }
+      BasicEntryQuickSort<kEntrySize> quickSort(
+          layout.entrySize,
+          swapBuffer != nullptr ? swapBuffer->asMutable<char>() : nullptr);
+      quickSort.quickSort(buffer.begin(), buffer.end(), compare);
+    };
     const auto sortEntries = [&](const auto& compare) {
       if (!cancellationToken.canBeCancelled()) {
-        quickSort.quickSort(buffer.begin(), buffer.end(), compare);
+        dispatch(compare);
         return;
       }
       CancellationChecker cancellationChecker{cancellationToken};
-      quickSort.quickSort(
-          buffer.begin(), buffer.end(), [&](char* left, char* right) {
-            cancellationChecker.tick();
-            return compare(left, right);
-          });
-    };
-    if (layout.hasCompleteKeysFooter) {
-      sortEntries([&](char* left, char* right) {
-        // Every key encoding is self-delimiting, so entries that differ in
-        // payload bytes are already ordered before the trailing footer byte,
-        // and tied payloads have identical complete-keys counts. Thus the
-        // footer byte never changes the order of unmasked compareKeys().
-        if (const auto result = buffer.compareKeys<kEntrySize>(left, right)) {
-          return result;
-        }
-        const auto completeKeys = layout.completeKeysAt(left);
-        VELOX_DCHECK_LE(completeKeys, layout.numNormalizedKeys);
-        return compareTieBreakKeys(
-            *rowContainer_,
-            layout,
-            completeKeys,
-            buffer.rowAt(left),
-            buffer.rowAt(right));
+      dispatch([&](const char* left, const char* right) {
+        cancellationChecker.tick();
+        return compare(left, right);
       });
-    } else if (mayTie) {
-      sortEntries([&](char* left, char* right) {
+    };
+    if (mayTie) {
+      sortEntries([&](const char* left, const char* right) {
+        // Packed keys are self-delimiting. Equal payloads have equal
+        // complete-key counts, so the footer never changes the order.
         if (const auto result = buffer.compareKeys<kEntrySize>(left, right)) {
           return result;
         }
+        const auto firstKey = layout.hasCompleteKeysFooter
+            ? layout.completeKeysAt(left)
+            : layout.firstTieBreakKey;
+        VELOX_DCHECK_LE(firstKey, layout.numNormalizedKeys);
         return compareTieBreakKeys(
             *rowContainer_,
             layout,
-            layout.firstTieBreakKey,
+            firstKey,
             buffer.rowAt(left),
             buffer.rowAt(right));
       });
     } else {
-      sortEntries([&](char* left, char* right) {
+      sortEntries([&](const char* left, const char* right) {
         return buffer.compareKeys<kEntrySize>(left, right);
       });
     }

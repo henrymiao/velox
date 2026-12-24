@@ -68,6 +68,7 @@ set(
   multiprecision
   numeric_conversion
   random
+  sort
   uuid
   variant
 )

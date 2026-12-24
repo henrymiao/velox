@@ -37,8 +37,8 @@ enum class RowCompareAlgorithm {
 
 /// The ways RowSorter sorts rows.
 enum class RowSortMethod {
-  /// Normalizes the keys into a buffer of entries and sorts the entries with
-  /// EntryQuickSort.
+  /// Sorts fixed-size normalized entries with Boost PDQSort. Low-cardinality
+  /// samples and run-time entry sizes use EntryQuickSort.
   kNormalizedKeysQuickSort,
   /// Compares rows key by key with std::sort.
   kCompareRowsStdSort,

@@ -22,6 +22,9 @@
 #include <gtest/gtest.h>
 
 #include "velox/common/base/ConcurrentRuntimeStatWriter.h"
+#include "velox/common/base/tests/GTestUtils.h"
+#include "velox/common/testutil/TestValue.h"
+#include "velox/exec/sort/EntryPdqSort.h"
 #include "velox/exec/sort/KeyNormalizer.h"
 #include "velox/exec/sort/NormalizedKeyBuffer.h"
 #include "velox/exec/tests/utils/OperatorTestBase.h"
@@ -267,6 +270,25 @@ TEST_F(RowSorterTest, sort) {
   }
 }
 
+DEBUG_ONLY_TEST_F(RowSorterTest, cancelDuringPdqSort) {
+  // Distinct, shuffled BIGINTs select PDQSort and span multiple token checks.
+  constexpr vector_size_t kNumRows = 32'768;
+  const auto keys = makeFlatVector<int64_t>(
+      kNumRows, [](auto i) { return (i * 997) % kNumRows; });
+  store(makeRowVector({keys}), 1);
+  const auto sorter =
+      makeSorter(alwaysNormalize_, RowCompareAlgorithm::kStdSort, false);
+  folly::CancellationSource source;
+  SCOPED_TESTVALUE_SET(
+      "facebook::velox::exec::RowSorter::checkCancellation",
+      std::function<void(void*)>([&](void*) {
+        EXPECT_FALSE(source.isCancellationRequested());
+        source.requestCancellation();
+      }));
+  VELOX_ASSERT_USER_THROW(
+      sorter.sort(rows_, source.getToken()), "Task cancelled");
+}
+
 TEST_F(RowSorterTest, normalizedKeys) {
   // Vectors without nulls.
   const std::vector<VectorPtr> testData = {
@@ -468,6 +490,12 @@ TEST_F(RowSorterTest, presortedInputKeepsTiesInOrder) {
 }
 
 TEST_F(RowSorterTest, fewRows) {
+  // An empty entry buffer may be null.
+  EntryPdqSort<16>(nullptr, 0).pdqSort([](const char*, const char*) {
+    ADD_FAILURE() << "Empty input should not be compared";
+    return 0;
+  });
+
   // No rows of a non-empty container.
   store(makeRowVector({makeFlatVector<int64_t>({2, 1})}), 1);
   makeSorter(alwaysNormalize_, RowCompareAlgorithm::kStdSort, false)
@@ -720,6 +748,18 @@ TEST_F(RowSorterTest, packedNormalizedKeys) {
             {firstKeyFlags, secondKeyFlags}, input, cap);
       }
     }
+  }
+
+  // All packed prefixes tie. The full strings can repeat or be distinct.
+  constexpr vector_size_t kNumRows = 8'192;
+  for (const auto numDistinct : {8, kNumRows}) {
+    SCOPED_TRACE(numDistinct);
+    const auto stringsWithPrefix =
+        makeFlatVector<std::string>(kNumRows, [numDistinct](auto row) {
+          return fmt::format("shared-prefix-16{}", (row * 37) % numDistinct);
+        });
+    assertPackedNormalizedKeysSort(
+        {kAsc}, makeRowVector({stringsWithPrefix}), 16);
   }
 
   // Nullable fixed-width overflow at 16B: (100, NULL) vs (100, 200) vs
