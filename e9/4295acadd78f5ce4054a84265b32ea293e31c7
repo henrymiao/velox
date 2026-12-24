@@ -1,0 +1,69 @@
+velox/exec/sort/RowSorter.h
+  s_7f200d51aae354::t_e1fd706c636cd5 40-41
+velox/exec/sort/EntryPdqSort.h
+  s_7f200d51aae354::t_314fde9f040401 1-27,32,34,39-47,50-52,56-61,65-76
+  s_7f200d51aae354::t_5a5d4254ad2eed 77-78
+  s_7f200d51aae354::t_fb6654e775fded 28-31,33,35-38,48-49,53-55,62-64
+CMake/resolve_dependency_modules/boost/CMakeLists.txt
+  s_7f200d51aae354::t_2c952b9f04f042 71
+velox/exec/sort/RowSorter.cpp
+  s_7f200d51aae354::t_fb6654e775fded 23,55-56,362,364-365,369-372,376
+  s_7f200d51aae354::t_b6dfa3da081130 19,149-158,172-189,307-319,330-333,345-350,358-359,361,363,381
+  s_7f200d51aae354::t_314fde9f040401 24,329,339
+  s_7f200d51aae354::t_40c1ed9be10d12 336-338,340-342,344
+  s_7f200d51aae354::t_042ef1522dc63e 343
+  s_7f200d51aae354::t_d06b7f34f7a972 335,353,357
+  s_7f200d51aae354::t_02a7ab71fdb18e 159-171
+velox/exec/sort/tests/RowSorterTest.cpp
+  s_7f200d51aae354::t_77bc2bcd3d077f 757-762
+  s_7f200d51aae354::t_4ab14f410bcecc 279-280,288-289
+  s_7f200d51aae354::t_1350e64b0f451c 27
+  s_7f200d51aae354::t_730cda207e06d0 493-498
+  s_7f200d51aae354::t_be35ed98922df8 753-756
+  s_7f200d51aae354::t_1e1ded96ad0c4b 763-764
+  s_7f200d51aae354::t_9f3cd4e16f6826 25-26,273-278,281-287
+  s_2743195db086b0::t_67820e7dbfb97d 290-291
+velox/exec/sort/CMakeLists.txt
+  s_7f200d51aae354::t_314fde9f040401 25
+  s_7f200d51aae354::t_ae54b2de29f667 36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "e94295acadd78f5ce4054a84265b32ea293e31c7",
+  "prompts": {},
+  "sessions": {
+    "s_2743195db086b0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1cddd-c580-7660-9f59-9ac1a0b50adb",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Henry miao <henrymiao98@gmail.com>"
+    },
+    "s_7f200d51aae354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27cce-73f8-7ed1-86b0-ae79a3c2bd3c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_02a7ab71fdb18e": 105,
+    "t_042ef1522dc63e": 105,
+    "t_1350e64b0f451c": 132,
+    "t_314fde9f040401": 109,
+    "t_40c1ed9be10d12": 105,
+    "t_4ab14f410bcecc": 11,
+    "t_730cda207e06d0": 133,
+    "t_77bc2bcd3d077f": 105,
+    "t_8b93550067c88b": 132,
+    "t_9f3cd4e16f6826": 11,
+    "t_be35ed98922df8": 105,
+    "t_d06b7f34f7a972": 105,
+    "t_e1fd706c636cd5": 105,
+    "t_fb6654e775fded": 132
+  }
+}
