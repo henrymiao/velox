@@ -1,0 +1,48 @@
+velox/exec/sort/RowSorter.h
+  s_7f200d51aae354::t_e1fd706c636cd5 40-41
+CMake/resolve_dependency_modules/boost/CMakeLists.txt
+  s_7f200d51aae354::t_2c952b9f04f042 71
+velox/exec/sort/CMakeLists.txt
+  s_7f200d51aae354::t_ae54b2de29f667 36
+  s_7f200d51aae354::t_314fde9f040401 25
+velox/exec/sort/RowSorter.cpp
+  s_7f200d51aae354::t_042ef1522dc63e 340
+  s_7f200d51aae354::t_02a7ab71fdb18e 156-168
+  s_7f200d51aae354::t_d06b7f34f7a972 332,350,354
+  s_7f200d51aae354::t_b6dfa3da081130 19,146-155,169-186,304-316,327-330,342-347,355-357,360,378,390
+  s_7f200d51aae354::t_314fde9f040401 23,326,336
+  s_7f200d51aae354::t_40c1ed9be10d12 333-335,337-339,341
+velox/exec/sort/EntryPdqSort.h
+  s_7f200d51aae354::t_314fde9f040401 1-63
+  s_7f200d51aae354::t_5a5d4254ad2eed 64-65
+velox/exec/sort/tests/RowSorterTest.cpp
+  s_7f200d51aae354::t_77bc2bcd3d077f 729-734
+  s_7f200d51aae354::t_be35ed98922df8 725-728
+  s_7f200d51aae354::t_1e1ded96ad0c4b 735-736
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "7d21aae133241e922a6c4640c252659526dc8be8",
+  "prompts": {},
+  "sessions": {
+    "s_7f200d51aae354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27cce-73f8-7ed1-86b0-ae79a3c2bd3c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_02a7ab71fdb18e": 105,
+    "t_042ef1522dc63e": 105,
+    "t_314fde9f040401": 109,
+    "t_40c1ed9be10d12": 105,
+    "t_77bc2bcd3d077f": 105,
+    "t_be35ed98922df8": 105,
+    "t_d06b7f34f7a972": 105,
+    "t_e1fd706c636cd5": 105
+  }
+}
